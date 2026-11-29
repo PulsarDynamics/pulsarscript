@@ -1,0 +1,15 @@
+print(assert(42));
+print(assert("ok", "should pass"));
+print(assert(0, "zero is truthy"));
+
+try {
+  assert(false);
+} catch (e) {
+  print(e.kind);
+}
+
+try {
+  assert(nil, "custom fail");
+} catch (e) {
+  print(e.kind);
+}

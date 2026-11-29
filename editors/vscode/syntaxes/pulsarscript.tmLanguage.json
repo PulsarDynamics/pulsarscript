@@ -10,6 +10,7 @@
     { "include": "#keywords" },
     { "include": "#constants" },
     { "include": "#builtins" },
+    { "include": "#decorators" },
     { "include": "#operators" }
   ],
   "repository": {
@@ -90,11 +91,15 @@
     },
     "builtins": {
       "name": "support.function.builtin.pulsarscript",
-      "match": "\\b(typeOf|string|number|concat|len|abs|floor|ceil|round|sqrt|pow|min|max|clamp|isInteger|isFinite|sin|cos|tan|atan2|log|log10|exp|mathPi|mathE|toUpper|toLower|trim|indexOf|lastIndexOf|split|replace|startsWith|endsWith|repeat|padStart|padEnd|charCodeAt|fromCharCode|substr|parseInt|parseFloat|toNumberOr|clock|dateFormat|dateParse|random|randomInt|randomSeed|arrayLen|arrayPush|arrayPop|arraySlice|arrayConcat|arrayIndexOf|arrayJoin|arrayIncludes|arrayMap|arrayFilter|arrayReduce|arrayFind|arraySort|objKeys|objValues|objHas|objGet|objSet|objDelete|objEntries|objMerge|jsonParse|jsonStringify|registerHandler|on|emit|sleep|yield|kvGet|kvSet|kvDelete|fsRead|fsList|fsStat|fsExists|fsWrite|fsDelete|fsMkdir|fsRename|fsCopy|fsQuota|fsReadBase64|fsWriteBase64|emitEvent|pollEvent|notifyWindow|ipcSetContext|ipcSend)\\b"
+      "match": "\\b(typeOf|string|number|concat|len|abs|floor|ceil|round|sqrt|pow|min|max|clamp|isInteger|isFinite|sin|cos|tan|atan2|log|log10|exp|mathPi|mathE|toUpper|toLower|trim|indexOf|lastIndexOf|split|replace|startsWith|endsWith|repeat|padStart|padEnd|charCodeAt|fromCharCode|substr|parseInt|parseFloat|toNumberOr|clock|dateFormat|dateParse|random|randomInt|randomSeed|arrayLen|arrayPush|arrayPop|arraySlice|arrayConcat|arrayIndexOf|arrayJoin|arrayIncludes|arrayMap|arrayFilter|arrayReduce|arrayFind|arraySort|objKeys|objValues|objHas|objGet|objSet|objDelete|objEntries|objMerge|jsonParse|jsonStringify|registerHandler|on|emit|sleep|yield|callApply|applyDecorator|assert|kvGet|kvSet|kvDelete|fsRead|fsList|fsStat|fsExists|fsWrite|fsDelete|fsMkdir|fsRename|fsCopy|fsQuota|fsReadBase64|fsWriteBase64|emitEvent|pollEvent|notifyWindow|ipcSetContext|ipcSend)\\b"
+    },
+    "decorators": {
+      "name": "meta.decorator.pulsarscript",
+      "match": "@[A-Za-z_][A-Za-z0-9_]*"
     },
     "operators": {
       "name": "keyword.operator.pulsarscript",
-      "match": "(\\+=|-=|\\*=|/=|%=|==|!=|<=|>=|&&|\\|\\||[+\\-*/%=<>!?:])"
+      "match": "(\\.\\.\\.|\\+=|-=|\\*=|/=|%=|==|!=|<=|>=|&&|\\|\\||[+\\-*/%=<>!?:])"
     }
   }
 }

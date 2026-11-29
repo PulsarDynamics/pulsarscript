@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "provider": "node",
+  "steps": {
+    "build": {
+      "commands": [
+        "bun run gen:site"
+      ]
+    }
+  },
+  "deploy": {
+    "startCommand": "bun run site"
+  }
+}

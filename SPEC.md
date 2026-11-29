@@ -1,8 +1,8 @@
 # PulsarScript Language Specification — v1.0
 
-**Status:** v1.0 (extended through runtime release v1.2, November 2026) specifies the complete PulsarScript language and bytecode runtime. Building on v0.1–v0.5 (D1–D19 resolved), v1.0–v1.2 adds string escape sequences (§2.4), template literals (§2.4), closures with upvalues and function expressions (§3, §6), copy-on-write collection updates preserving D15 value semantics (§3.3), lexicographic code-point string ordering (§4.3), lifted nested index assignment targets (§4.5), pragmatic syntax (`/* ... */`, ternary `?:`, hex `0x...` and scientific `1e3` literals with unified `parseFloat`/`number()`), static unreachable-code/duplicate/arity checks with column numbers and caught error `stack` traces (§7), the full standard library (§8), events/`sleep`/`yield` + async host suspension, build-time `import`/`export` modules (§5, §6), memory limits (§7), Bytecode v3 with backward compatibility for v0–v2 (§10), and host-call deprecation/compatibility policy (§8, §10).
+**Status:** v1.0 (extended through runtime release v1.3, November 2026) specifies the complete PulsarScript language and bytecode runtime. Building on v0.1–v0.5 (D1–D19 resolved), v1.0–v1.3 adds string escape sequences (§2.4), template literals (§2.4), closures with upvalues and function expressions (§3, §6), function decorators and rest parameters with `"pulsar:decorators"`, copy-on-write collection updates preserving D15 value semantics (§3.3), lexicographic code-point string ordering (§4.3), lifted nested index assignment targets (§4.5), pragmatic syntax (`/* ... */`, ternary `?:`, hex `0x...` and scientific `1e3` literals with unified `parseFloat`/`number()`), static unreachable-code/duplicate/arity checks with column numbers and caught error `stack` traces (§7), the full standard library (§8), events/`sleep`/`yield` + async host suspension, build-time `import`/`export` modules (§5, §6), memory limits (§7), Bytecode v4 with backward compatibility for v0–v3 (§10), and host-call deprecation/compatibility policy (§8, §10).
 
-**Authority:** the conformance suite in `tests/conformance/` is the executable form of this document (285 cases passing on both runtimes). A rule without a conformance case is not yet pinned. Every language change must update this file and add or adjust cases in the same pull request.
+**Authority:** the conformance suite in `tests/conformance/` is the executable form of this document (312 cases passing on both runtimes). A rule without a conformance case is not yet pinned. Every language change must update this file and add or adjust cases in the same pull request.
 
 **Runtimes covered:**
 
@@ -46,7 +46,7 @@ Double-quoted strings `"hello"` and backtick template literals `` `Hi ${name}` `
 
 ### 2.5 Operators and punctuation
 
-`+ - * / % ! = += -= *= /= %= == != < <= > >= && || ? : ( ) { } [ ] . , ;`
+`+ - * / % ! = += -= *= /= %= == != < <= > >= && || ? : ( ) { } [ ] . ... , ; @`
 
 `? :` is right-associative ternary conditional evaluation (evaluating only the chosen branch). There is no `++`/`--`, `switch`, or `do…while`. Any other character is a lexical error ("Unexpected character").
 
@@ -176,7 +176,7 @@ Any other arithmetic on a non-number, such as `true + 1` or `-"a"`, is a runtime
 | For…of | `for (var x of e) stmt` / `for (const x of e) stmt` | `e` is evaluated once: an array yields its elements, an object its keys in sorted order, a string its characters; anything else is a runtime error |
 | Break | `break;` | leaves the innermost loop |
 | Continue | `continue;` | goes to the next iteration (a `for` loop runs its increment first) |
-| Function | `function name(p1, p2) { … }` | top level or nested in blocks (capturing enclosing locals) |
+| Function | `function name(p1, p2) { … }` / `function name(p1, ...rest) { … }` | top level or nested in blocks (capturing enclosing locals); optional trailing `...rest` parameter collects extra arguments into an array; may be prefixed with `@decorator` annotations (§5.1) |
 | Return | `return;` / `return expr;` | `return;` yields `nil` |
 | Try/catch | `try { … } catch (e) { … }` | `(e)` may be omitted |
 | Import | `import { a, b as c } from "./util.puls";` | top-level only; resolved and linked at build time (no cycles, immutable local bindings) |
@@ -185,6 +185,17 @@ Any other arithmetic on a non-number, such as `true + 1` or `-"a"`, is a runtime
 There is no `switch`, `do…while` or `let`. `break` and `continue` must be inside a loop of the same function (a compile-time error otherwise); they leave any blocks and `try` blocks in between. Unreachable code after terminating statements and duplicate top-level/local/parameter declarations are compile-time errors.
 
 A syntax error stops compilation. The parser recovers after each error so that **every** syntax error in the file is reported in one pass, each with its line. (Fixed in D13: errors used to be swallowed and the statement silently dropped.)
+
+### 5.1 Decorators & `"pulsar:decorators"`
+
+Function declarations (top-level, nested, or `export`ed) may be preceded by one or more `@expr` decorators (`@ident`, `@a.b`, `@ident(args...)`, `@f(a)(b)`, or `@(expr)`). Decorator expressions are evaluated **top-to-bottom** and applied **bottom-to-top** (innermost first).
+
+- **Custom decorators** are ordinary PulsarScript functions taking `(fn)` or `(fn, ctx)` (or `...args`) and returning a replacement function (or `nil` to keep `fn`). `ctx` is `{__pulsarDecoratorContext: true, kind: "function", name, params, restParam, arity, variadic}`. Decorated functions are immutable (`const`-like) bindings.
+- **Core built-in decorators** (available without import unless shadowed by a declaration/import of the same name):
+  - `@handler` / `@handler(name)`: registers the function via `registerHandler(name ?? ctx.name, fn)`.
+  - `@on(event)`: registers the function via `on(event, fn)`.
+  - `@deprecated` / `@deprecated(message)`: emits a compile-time and lint warning on call sites; no-op at runtime.
+- **Standard decorator library (`import { ... } from "pulsar:decorators"`):** provides `isDecoratorContext`, `createDecorator`, `compose`, `handler`, `onEvent`, `deprecated`, `memoize`, `once`, `retry`, `log`, `timed`, `validate`, and `catchDefault`.
 
 ## 6. Scope and variables
 
@@ -346,6 +357,9 @@ Notes on the core functions:
 | `emit(name, payload?)` | name: string, payload: any | nil | Emits an event {name, payload} to the host or event queue. |
 | `sleep(ms)` | ms: number | nil | Suspends execution for at least ms milliseconds. |
 | `yield()` | — | nil | Yields control back to the host scheduler. |
+| `callApply(fn, args)` | fn: function, args: array | any | Calls fn with elements of args as positional arguments. |
+| `applyDecorator(decorator, target, ctx)` | decorator: function, target: function, ctx: object | function | Invokes decorator(target) or decorator(target, ctx); returns target if result is nil. |
+| `assert(condition, message?)` | condition: any, message: string | any | Returns condition if truthy, or raises a catchable runtime error. |
 
 **Host** (supplied by the embedding host; `vmrun` alone returns `nil`):
 
@@ -393,25 +407,25 @@ Notes on the core functions:
 - **Calling a handler** (fixed in D11): the app sends the IPC envelope `{v: 1, deviceId, processId, channel: "ipc.call", op: "script.call", payload: {appId, handler, args}, nonce, ts}` to the API's `/api/ipc`; services use `script.service.start`, `stop` and `status`. A non-list `args` is the handler's one argument; a list is the argument list. Arguments and results convert between JSON and PulsarScript values in both directions, objects and arrays included. An app can always call its own handlers and no other app's.
 - Handlers run with the app's identity and permissions. A script's `ipcSend(channel, op, payload)` reaches only the channels in the manifest's `permissions.scopes` (none without scopes), is rate-limited and raises a runtime error when refused or when the target fails. `ipcSetContext` cannot switch a server script to another device or process.
 
-## 10. Bytecode format (version 3) & compatibility policy
+## 10. Bytecode format (version 4) & compatibility policy
 
 Produced by `compile.ts`, consumed by the Go VM (`vm/`, a Go module in this repository; hosts import `github.com/PulsarDynamics/pulsarscript/vm` at a `vm/vX.Y.Z` tag). JSON:
 
 ```json
 {
-  "format": "pulsarscript-bytecode", "version": 3,
-  "compiler": "pulsarscript 1.2.0", "sourceHash": "sha256:…",
+  "format": "pulsarscript-bytecode", "version": 4,
+  "compiler": "pulsarscript 1.3.0", "sourceHash": "sha256:…",
   "constants": [ … ], "code": [ … ],
-  "functions": [ { "name", "address", "arity", "locals", "upvalues"?, "selfSlot"? } ],
+  "functions": [ { "name", "address", "arity", "locals", "variadic"?, "upvalues"?, "selfSlot"? } ],
   "lineMap": [ … ], "sources"?: [ … ], "fileMap"?: [ … ]
 }
 ```
 
-**Header & Compatibility Policy** (decision A5, LANG-15): `format` identifies the file; `version` is the format version (`Bytecode.ts` `BYTECODE_VERSION`, Go `BytecodeVersion`); `compiler` names the compiler that wrote it; `sourceHash` is the SHA-256 of the UTF-8 source, so tools can tell a bundle that is stale against its `.puls` source. The VM guarantees backward compatibility for bytecode versions **N** and **N−1** (and currently loads versions **0 through 3**), rejecting any unsupported or future version with an error asking to recompile or upgrade. Version 0 has no header; version 2 adds `INDEX_GET`, `INDEX_SET`, `MOD`, `FUNC`, `CALL_VALUE`, and `ITER_ITEMS`; version 3 (SPEC v1.0) adds `CLOSURE`, `GET_UPVALUE`, `SET_UPVALUE`, `CLOSE_UPVALUE`, function `upvalues`/`selfSlot` metadata, and multi-file `sources`/`fileMap`.
+**Header & Compatibility Policy** (decision A5, LANG-15): `format` identifies the file; `version` is the format version (`Bytecode.ts` `BYTECODE_VERSION`, Go `BytecodeVersion`); `compiler` names the compiler that wrote it; `sourceHash` is the SHA-256 of the UTF-8 source, so tools can tell a bundle that is stale against its `.puls` source. The VM guarantees backward compatibility for bytecode versions **N** and **N−1** (and currently loads versions **0 through 4**), rejecting any unsupported or future version with an error asking to recompile or upgrade. Version 0 has no header; version 2 adds `INDEX_GET`, `INDEX_SET`, `MOD`, `FUNC`, `CALL_VALUE`, and `ITER_ITEMS`; version 3 (SPEC v1.0) adds `CLOSURE`, `GET_UPVALUE`, `SET_UPVALUE`, `CLOSE_UPVALUE`, function `upvalues`/`selfSlot` metadata, and multi-file `sources`/`fileMap`; version 4 adds `CALL_APPLY` and `FunctionEntry.variadic` for rest parameters and decorators.
 
-- `code` is a flat array of opcode numbers (0–51), each followed by its operands. The opcode numbers are fixed by `Bytecode.ts`, mirrored in `vm/vm.go` and checked against each other by `vm/opcodes_test.go` and a snapshot test.
-- Operand counts: 1 for `CONST`, `DEFINE_GLOBAL`, `GET_GLOBAL`, `SET_GLOBAL`, `GET_LOCAL`, `SET_LOCAL`, `JUMP`, `JUMP_IF_FALSE`, `ENTER_BLOCK`, `EXIT_BLOCK`, `TRY_PUSH`, `NEW_ARRAY`, `NEW_OBJECT`, `INDEX_GET`, `INDEX_SET`, `FUNC`, `CALL_VALUE`, `CLOSURE`, `GET_UPVALUE`, `SET_UPVALUE`, `CLOSE_UPVALUE`; **2** for `CALL` (address, argument count) and `HOST_CALL` (name constant, argument count); 0 for the rest.
-- Direct calls to `yield()`, `sleep(ms)`, `emit(name, payload?)`, and `pollEvent()` emit `YIELD`, `SLEEP`, `EMIT_EVENT`, and `POLL_EVENT` directly.
+- `code` is a flat array of opcode numbers (0–52), each followed by its operands. The opcode numbers are fixed by `Bytecode.ts`, mirrored in `vm/vm.go` and checked against each other by `vm/opcodes_test.go` and a snapshot test.
+- Operand counts: 1 for `CONST`, `DEFINE_GLOBAL`, `GET_GLOBAL`, `SET_GLOBAL`, `GET_LOCAL`, `SET_LOCAL`, `JUMP`, `JUMP_IF_FALSE`, `ENTER_BLOCK`, `EXIT_BLOCK`, `TRY_PUSH`, `NEW_ARRAY`, `NEW_OBJECT`, `INDEX_GET`, `INDEX_SET`, `FUNC`, `CALL_VALUE`, `CLOSURE`, `GET_UPVALUE`, `SET_UPVALUE`, `CLOSE_UPVALUE`; **2** for `CALL` (address, argument count) and `HOST_CALL` (name constant, argument count); 0 for the rest (`CALL_APPLY` included).
+- Direct calls to `yield()`, `sleep(ms)`, `emit(name, payload?)`, `pollEvent()`, and `callApply(fn, args)` emit `YIELD`, `SLEEP`, `EMIT_EVENT`, `POLL_EVENT`, and `CALL_APPLY` directly.
 - Top-level variables use `DEFINE_GLOBAL` / `GET_GLOBAL` / `SET_GLOBAL`; all other variables use local slots or upvalue cells.
 - `lineMap[i]` and `fileMap[i]` map `code[i]` to its source line and `sources` index when compiled with `-s`.
 

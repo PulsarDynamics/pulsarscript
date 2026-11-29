@@ -7,6 +7,7 @@ exports[`bytecode format opcode numbers are stable (changing one is a breaking f
   "ARRAY_GET": 37,
   "ARRAY_SET": 38,
   "CALL": 21,
+  "CALL_APPLY": 52,
   "CALL_VALUE": 46,
   "CLOSE_UPVALUE": 51,
   "CLOSURE": 48,

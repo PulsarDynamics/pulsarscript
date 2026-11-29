@@ -17,6 +17,7 @@ func TestBytecodeVersionCompatibilityFixtures(t *testing.T) {
 		{"v1_compat.json", 1, []string{"compat-v1", "42"}},
 		{"v2_compat.json", 2, []string{"7", "1"}},
 		{"v3_compat.json", 3, []string{"15"}},
+		{"v4_compat.json", 4, []string{"16"}},
 	}
 
 	for _, tc := range cases {
@@ -50,8 +51,8 @@ func TestBytecodeVersionCompatibilityFixtures(t *testing.T) {
 }
 
 func TestRejectsUnsupportedFutureVersion(t *testing.T) {
-	bad := []byte(`{"format":"pulsarscript-bytecode","version":4,"compiler":"pulsarscript 9.9.9","sourceHash":"sha256:0","constants":[],"code":[24],"functions":[]}`)
+	bad := []byte(`{"format":"pulsarscript-bytecode","version":5,"compiler":"pulsarscript 9.9.9","sourceHash":"sha256:0","constants":[],"code":[24],"functions":[]}`)
 	if _, err := LoadModule(bad); err == nil {
-		t.Fatalf("expected error loading version 4 bytecode")
+		t.Fatalf("expected error loading version 5 bytecode")
 	}
 }

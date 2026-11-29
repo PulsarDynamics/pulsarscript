@@ -38,6 +38,7 @@ import type { TemplateLiteralExpr } from "./classes/TemplateLiteralExpr";
 import { FunctionExpr } from "./classes/FunctionExpr";
 import type { ImportStmt } from "./classes/ImportStmt";
 import { ExportStmt } from "./classes/ExportStmt";
+import { classifyBuiltinDecorator } from "./classes/Decorator";
 
 const RE_FLOAT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
@@ -150,6 +151,7 @@ class Environment {
 // Callable interface for functions
 interface PulsarCallable {
   arity(): number;
+  isVariadic?(): boolean;
   call(interpreter: Interpreter, args: any[], callLine?: number): any;
   toString(): string;
 }
@@ -165,6 +167,9 @@ class PulsarFunction implements PulsarCallable {
   }
 
   get functionName(): string {
+    if (this.declaration instanceof FunctionStmt && this.declaration.originalName) {
+      return this.declaration.originalName;
+    }
     return this.declaration.name?.lexeme ?? "";
   }
 
@@ -172,11 +177,18 @@ class PulsarFunction implements PulsarCallable {
     return this.declaration.params.length;
   }
 
+  isVariadic(): boolean {
+    return this.declaration.restParam !== null;
+  }
+
   call(interpreter: Interpreter, args: any[], callLine = 0): any {
     const environment = new Environment(this.closure);
     if (this.declaration instanceof FunctionExpr && this.declaration.name) {
       const selfName = this.declaration.name.lexeme;
-      if (!this.declaration.params.some((p) => p.lexeme === selfName)) {
+      if (
+        !this.declaration.params.some((p) => p.lexeme === selfName) &&
+        this.declaration.restParam?.lexeme !== selfName
+      ) {
         environment.define(selfName, this);
       }
     }
@@ -195,6 +207,11 @@ class PulsarFunction implements PulsarCallable {
     try {
       for (let i = 0; i < this.declaration.params.length; i++) {
         environment.define(this.declaration.params[i].lexeme, args[i]);
+      }
+      if (this.declaration.restParam) {
+        const rest = args.slice(this.declaration.params.length);
+        interpreter.accountRestArray(rest, this.declaration.restParam);
+        environment.define(this.declaration.restParam.lexeme, rest);
       }
 
       try {
@@ -279,6 +296,7 @@ export class Interpreter implements ExprVisitor<any>, StmtVisitor<void> {
   private ipcDefaults: { deviceId?: string; processId?: string } = {};
   private handlers: Map<string, PulsarFunction> = new Map();
   private eventListeners: Map<string, PulsarFunction[]> = new Map();
+  private nativeCallables: Map<string, PulsarCallable> = new Map();
   private rngState: number | null = null;
   private textEncoder = new TextEncoder();
   private currentCallLine = 0;
@@ -369,9 +387,15 @@ export class Interpreter implements ExprVisitor<any>, StmtVisitor<void> {
       if (!this.isCallable(cb)) fail(fnName, `expected function, got ${typeName(cb)}`);
       const f = cb as PulsarCallable;
       const expected = f.arity();
-      if (expected >= 0 && cbArgs.length !== expected) {
+      const variadic = f.isVariadic?.() ?? false;
+      if (expected >= 0 && (variadic ? cbArgs.length < expected : cbArgs.length !== expected)) {
         const cbName = cb instanceof PulsarFunction && cb.functionName ? cb.functionName : "callback";
-        fail(fnName, `${cbName} expects ${expected} args, got ${cbArgs.length}`);
+        fail(
+          fnName,
+          variadic
+            ? `${cbName} expects at least ${expected} args, got ${cbArgs.length}`
+            : `${cbName} expects ${expected} args, got ${cbArgs.length}`
+        );
       }
       return f.call(this, cbArgs, this.currentCallLine);
     };
@@ -803,7 +827,8 @@ export class Interpreter implements ExprVisitor<any>, StmtVisitor<void> {
         if (cmp !== undefined) {
           if (!this.isCallable(cmp)) fail("arraySort", `expected function, got ${typeName(cmp)}`);
           const expected = (cmp as PulsarCallable).arity();
-          if (expected >= 0 && expected !== 2) {
+          const variadic = (cmp as PulsarCallable).isVariadic?.() ?? false;
+          if (expected >= 0 && (variadic ? expected > 2 : expected !== 2)) {
             const cbName = cmp instanceof PulsarFunction && cmp.functionName ? cmp.functionName : "callback";
             fail("arraySort", `${cbName} expects ${expected} args, got 2`);
           }
@@ -941,6 +966,51 @@ export class Interpreter implements ExprVisitor<any>, StmtVisitor<void> {
         return null;
       },
       yield: () => null,
+      callApply: (fn, args) => {
+        if (!this.isCallable(fn)) fail("callApply", `expected function, got ${typeName(fn)}`);
+        const arr = arrayArg("callApply", args);
+        if (arr.length > 255) fail("callApply", "cannot pass more than 255 arguments");
+        const callable = fn as PulsarCallable;
+        const expected = callable.arity();
+        const variadic = callable.isVariadic?.() ?? false;
+        if (expected >= 0 && (variadic ? arr.length < expected : arr.length !== expected)) {
+          const fnName = fn instanceof PulsarFunction && fn.functionName ? fn.functionName : "function";
+          fail(
+            "callApply",
+            variadic
+              ? `${fnName} expects at least ${expected} args, got ${arr.length}`
+              : `${fnName} expects ${expected} args, got ${arr.length}`
+          );
+        }
+        return callable.call(this, arr, this.currentCallLine);
+      },
+      applyDecorator: (dec, target, ctx) => {
+        if (!this.isCallable(dec)) fail("applyDecorator", `decorator must be a function, got ${typeName(dec)}`);
+        if (!this.isCallable(target)) fail("applyDecorator", `target must be a function, got ${typeName(target)}`);
+        const ctxObj = objectArg("applyDecorator", ctx);
+        const callable = dec as PulsarCallable;
+        const expected = callable.arity();
+        const variadic = callable.isVariadic?.() ?? false;
+        let decArgs: any[];
+        if (!variadic && expected === 1) {
+          decArgs = [target];
+        } else if ((!variadic && expected === 2) || (variadic && expected <= 2)) {
+          decArgs = [target, ctxObj];
+        } else {
+          return fail("applyDecorator", `decorator expects ${expected} args, must accept 1 (fn) or 2 (fn, ctx)`);
+        }
+        const res = callable.call(this, decArgs, this.currentCallLine);
+        if (res === null) return target;
+        if (!this.isCallable(res)) {
+          fail("applyDecorator", `decorator must return a function or nil, got ${typeName(res)}`);
+        }
+        return res;
+      },
+      assert: (cond, message) => {
+        if (this.isTruthy(cond)) return cond;
+        const msg = message === undefined ? "assertion failed" : str("assert", message);
+        return fail("assert", msg);
+      },
       // Host: key-value store
       kvGet: (k) => {
         const io = ensureIO("kvGet");
@@ -1049,6 +1119,7 @@ export class Interpreter implements ExprVisitor<any>, StmtVisitor<void> {
         },
         toString: () => `<native ${fn.name}>`,
       };
+      this.nativeCallables.set(fn.name, native);
       this.globals.define(fn.name, native);
     }
   }
@@ -1084,7 +1155,14 @@ export class Interpreter implements ExprVisitor<any>, StmtVisitor<void> {
     const arg = fromHost(payload);
     for (const fn of listeners) {
       const arity = fn.arity();
-      if (arity === 0) {
+      const variadic = fn.isVariadic();
+      if (variadic) {
+        if (arity === 0 || arity === 1) {
+          fn.call(this, [arg]);
+        } else {
+          throw new Error(`event ${name} listener expects 0 or 1 args, got ${arity}`);
+        }
+      } else if (arity === 0) {
         fn.call(this, []);
       } else if (arity === 1) {
         fn.call(this, [arg]);
@@ -1098,9 +1176,21 @@ export class Interpreter implements ExprVisitor<any>, StmtVisitor<void> {
   callHandler(name: string, args: any[] = []): any {
     const fn = this.handlers.get(name);
     if (!fn) throw new Error(`handler not found: ${name}`);
-    if (fn.arity() !== args.length) throw new Error(`handler ${name} expects ${fn.arity()} args, got ${args.length}`);
+    const variadic = fn.isVariadic();
+    if (variadic ? args.length < fn.arity() : fn.arity() !== args.length) {
+      throw new Error(
+        variadic
+          ? `handler ${name} expects at least ${fn.arity()} args, got ${args.length}`
+          : `handler ${name} expects ${fn.arity()} args, got ${args.length}`
+      );
+    }
     this.resetBudget();
     return fn.call(this, args.map(fromHost));
+  }
+
+  accountRestArray(rest: any[], token: Token): void {
+    this.checkCollectionSize(rest.length, token);
+    this.accountAlloc(48 + rest.length * 32, token);
   }
 
   private resetBudget(): void {
@@ -1259,10 +1349,10 @@ export class Interpreter implements ExprVisitor<any>, StmtVisitor<void> {
     this.currentFileIndex = 0;
     this.resetBudget();
     try {
-      // Hoist top-level functions so they can be called before their declaration (SPEC 4.6, D2).
+      // Hoist top-level undecorated functions so they can be called before their declaration (SPEC 4.6, D2).
       for (const raw of statements) {
         const statement = raw instanceof ExportStmt && raw.declaration ? raw.declaration : raw;
-        if (statement instanceof FunctionStmt) {
+        if (statement instanceof FunctionStmt && statement.decorators.length === 0) {
           const prevFile = this.currentFileIndex;
           if (typeof (raw as any).sourceIndex === "number") {
             this.currentFileIndex = (raw as any).sourceIndex;
@@ -1509,9 +1599,80 @@ export class Interpreter implements ExprVisitor<any>, StmtVisitor<void> {
     }
   }
 
+  private isUserBinding(name: string): boolean {
+    let env: Environment | null = this.environment;
+    while (env !== null) {
+      const val = env.getOwn(name);
+      if (val !== undefined) {
+        if (env === this.globals && this.nativeCallables.get(name) === val) {
+          return false;
+        }
+        return true;
+      }
+      env = env.enclosing;
+    }
+    return false;
+  }
+
   visitFunctionStmt(stmt: FunctionStmt): void {
-    const func = new PulsarFunction(stmt, this.environment);
-    this.environment.define(stmt.name.lexeme, func);
+    if (stmt.decorators.length === 0) {
+      const func = new PulsarFunction(stmt, this.environment);
+      this.environment.define(stmt.name.lexeme, func);
+      return;
+    }
+
+    const origName = stmt.originalName ?? stmt.name.lexeme;
+    const evaluated: { kind: "handler" | "on" | "deprecated" | "custom"; val: any; line: number }[] = [];
+    let needsCtx = false;
+
+    for (const dec of stmt.decorators) {
+      const m = classifyBuiltinDecorator(dec, (n) => this.isUserBinding(n));
+      if (m.kind === "handler") {
+        const hName = m.nameExpr ? this.evaluate(m.nameExpr) : origName;
+        evaluated.push({ kind: "handler", val: hName, line: dec.at.line });
+      } else if (m.kind === "on") {
+        const evName = this.evaluate(m.eventExpr!);
+        evaluated.push({ kind: "on", val: evName, line: dec.at.line });
+      } else if (m.kind === "deprecated") {
+        if (m.messageExpr) this.evaluate(m.messageExpr);
+        evaluated.push({ kind: "deprecated", val: null, line: dec.at.line });
+      } else {
+        needsCtx = true;
+        const decFn = this.evaluate(m.expr);
+        evaluated.push({ kind: "custom", val: decFn, line: dec.at.line });
+      }
+    }
+
+    let currentFn: any = new PulsarFunction(stmt, this.environment);
+    this.environment.define(stmt.name.lexeme, currentFn);
+
+    let ctx: Map<string, any> | null = null;
+    if (needsCtx) {
+      ctx = new Map<string, any>([
+        ["__pulsarDecoratorContext", true],
+        ["kind", "function"],
+        ["name", origName],
+        ["params", stmt.params.map((p) => p.lexeme)],
+        ["restParam", stmt.restParam ? stmt.restParam.lexeme : null],
+        ["arity", stmt.params.length],
+        ["variadic", stmt.restParam !== null],
+      ]);
+    }
+
+    for (let i = evaluated.length - 1; i >= 0; i--) {
+      const item = evaluated[i];
+      if (item.kind === "handler") {
+        this.nativeCallables.get("registerHandler")!.call(this, [item.val, currentFn], item.line);
+      } else if (item.kind === "on") {
+        this.nativeCallables.get("on")!.call(this, [item.val, currentFn], item.line);
+      } else if (item.kind === "deprecated") {
+        // Compile-time warning only; runtime no-op.
+      } else {
+        currentFn = this.nativeCallables.get("applyDecorator")!.call(this, [item.val, currentFn, ctx], item.line);
+      }
+    }
+
+    this.environment.define(stmt.name.lexeme, currentFn);
   }
 
   visitReturnStmt(stmt: ReturnStmt): void {
@@ -1684,10 +1845,13 @@ export class Interpreter implements ExprVisitor<any>, StmtVisitor<void> {
 
     const func = callee as PulsarCallable;
     const expected = func.arity();
-    if (expected >= 0 && args.length !== expected) {
+    const variadic = func.isVariadic?.() ?? false;
+    if (expected >= 0 && (variadic ? args.length < expected : args.length !== expected)) {
       throw this.createRuntimeError(
         expr.paren,
-        `Expected ${expected} arguments but got ${args.length}.`
+        variadic
+          ? `Expected at least ${expected} arguments but got ${args.length}.`
+          : `Expected ${expected} arguments but got ${args.length}.`
       );
     }
 

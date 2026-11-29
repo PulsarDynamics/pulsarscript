@@ -76,6 +76,7 @@ func TestOpcodeTableMatchesTypeScript(t *testing.T) {
 		"GET_UPVALUE":   OpGetUpvalue,
 		"SET_UPVALUE":   OpSetUpvalue,
 		"CLOSE_UPVALUE": OpCloseUpvalue,
+		"CALL_APPLY":    OpCallApply,
 	}
 
 	for name, goVal := range goOpcodes {

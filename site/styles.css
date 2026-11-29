@@ -176,6 +176,7 @@
     --tok-str: #bef264;
     --tok-num: #fbbf24;
     --tok-cmt: #859cb0;
+    --tok-dec: #c084fc;
 
     --radius-sm: 0.45rem;
     --radius-md: 0.75rem;
@@ -1005,6 +1006,7 @@
   .tok-str { color: var(--tok-str); }
   .tok-num { color: var(--tok-num); }
   .tok-cmt { color: var(--tok-cmt); font-style: italic; }
+  .tok-dec { color: var(--tok-dec); font-weight: 600; }
 
   .telemetry-strip {
     display: flex;

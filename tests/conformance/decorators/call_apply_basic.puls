@@ -1,0 +1,17 @@
+function add3(a, b, c) {
+  return a + b + c;
+}
+
+function collect(first, ...rest) {
+  return [first, rest];
+}
+
+var offset = 10;
+var addOffset = function(x, y) {
+  return x + y + offset;
+};
+
+print(callApply(add3, [1, 2, 3]));
+print(callApply(collect, ["head", 1, 2]));
+print(callApply(collect, ["only"]));
+print(callApply(addOffset, [4, 5]));

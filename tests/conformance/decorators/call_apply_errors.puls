@@ -1,0 +1,21 @@
+function two(a, b) {
+  return a + b;
+}
+
+try {
+  callApply(123, []);
+} catch (e) {
+  print(e.kind);
+}
+
+try {
+  callApply(two, "not-array");
+} catch (e) {
+  print(e.kind);
+}
+
+try {
+  callApply(two, [1]);
+} catch (e) {
+  print(e.kind);
+}

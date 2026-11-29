@@ -64,6 +64,8 @@ export enum TokenType {
     COLON = 'COLON',
     SEMICOLON = 'SEMICOLON',
     QUESTION = 'QUESTION',
+    AT = 'AT',
+    DOT_DOT_DOT = 'DOT_DOT_DOT',
 
     // Other
     EOF = 'EOF'

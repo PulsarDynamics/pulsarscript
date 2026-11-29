@@ -1,0 +1,14 @@
+function makeLogger(prefix) {
+  var count = 0;
+  return function self(tag, ...items) {
+    count += 1;
+    if (tag == "rec") {
+      return self("done", count);
+    }
+    return `${prefix}:${count}:${tag}:${arrayJoin(items, ",")}`;
+  };
+}
+
+var f = makeLogger("P");
+print(f("x", 1, 2));
+print(f("rec"));

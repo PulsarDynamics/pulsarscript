@@ -223,6 +223,7 @@ var opcodeInfo = map[byte]struct {
 	OpFunc: {"FUNC", 1}, OpCallValue: {"CALL_VALUE", 1}, OpIterItems: {"ITER_ITEMS", 0},
 	OpClosure: {"CLOSURE", 1}, OpGetUpvalue: {"GET_UPVALUE", 1},
 	OpSetUpvalue: {"SET_UPVALUE", 1}, OpCloseUpvalue: {"CLOSE_UPVALUE", 1},
+	OpCallApply: {"CALL_APPLY", 0},
 }
 
 // OpcodeName returns an opcode's mnemonic and operand count; ok is false for unknown opcodes.

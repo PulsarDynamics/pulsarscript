@@ -1,0 +1,39 @@
+function scale(factor) {
+  return function(fn) {
+    return function(...args) {
+      return callApply(fn, args) * factor;
+    };
+  };
+}
+
+var ns = {
+  add: function(delta) {
+    return function(fn) {
+      return function(...args) {
+        return callApply(fn, args) + delta;
+      };
+    };
+  }
+};
+
+function makeDec(suffix) {
+  return function(fn) {
+    return function(...args) {
+      return string(callApply(fn, args)) + suffix;
+    };
+  };
+}
+
+@scale(3)
+@ns.add(5)
+function calc(x) {
+  return x;
+}
+
+@(makeDec("!"))
+function greet(name) {
+  return "hi " + name;
+}
+
+print(calc(2));
+print(greet("ada"));

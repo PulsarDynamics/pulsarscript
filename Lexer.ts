@@ -97,7 +97,16 @@ export class Lexer {
       case ':': this.addToken(TokenType.COLON, null, ":"); break;
       case ';': this.addToken(TokenType.SEMICOLON, null, ";"); break;
       case '?': this.addToken(TokenType.QUESTION, null, "?"); break;
-      case '.': this.addToken(TokenType.DOT, null, "."); break;
+      case '@': this.addToken(TokenType.AT, null, "@"); break;
+      case '.':
+        if (this.peek() === '.' && this.peekNext() === '.') {
+          this.advance();
+          this.advance();
+          this.addToken(TokenType.DOT_DOT_DOT, null, "...");
+        } else {
+          this.addToken(TokenType.DOT, null, ".");
+        }
+        break;
       case '+':
         if (this.match('=')) this.addToken(TokenType.PLUS_EQUAL, null, "+=");
         else this.addToken(TokenType.PLUS, null, "+");

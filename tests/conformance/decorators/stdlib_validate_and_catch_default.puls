@@ -1,0 +1,26 @@
+import { catchDefault, validate } from "pulsar:decorators";
+
+function isPositive(n) {
+  return typeOf(n) == "number" && n > 0;
+}
+
+@validate(isPositive, "must be positive")
+function doublePos(n) {
+  return n * 2;
+}
+
+@catchDefault("fallback")
+function safeDiv(a, b) {
+  return a / b;
+}
+
+print(doublePos(5));
+
+try {
+  doublePos(-1);
+} catch (e) {
+  print(e.kind);
+}
+
+print(safeDiv(10, 2));
+print(safeDiv(10, 0));

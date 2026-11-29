@@ -1,0 +1,18 @@
+@handler
+function echo(x) {
+  return x;
+}
+
+@handler("customEcho")
+function echoTwo(a, b) {
+  return a + ":" + b;
+}
+
+@on("fs.change")
+function onChange(evt) {
+  return evt;
+}
+
+print(echo("hi"));
+print(echoTwo("a", "b"));
+print(onChange("ok"));

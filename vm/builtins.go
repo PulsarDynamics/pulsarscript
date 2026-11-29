@@ -515,10 +515,14 @@ func init() {
 			var err error
 			if len(a) == 2 {
 				cmp := a[1]
-				if cmp.cl != nil && cmp.cl.fn.Arity != 2 {
-					return Value{}, vm.runtimeError("%s expects 2 args, got %d", cmp.cl.fn.Name, cmp.cl.fn.Arity)
-				} else if info, ok := vm.module.Functions[int(cmp.num)]; ok && info.Arity != 2 {
-					return Value{}, vm.runtimeError("%s expects 2 args, got %d", info.Name, info.Arity)
+				if cmpInfo, ok := vm.functionInfoOf(cmp); ok {
+					if cmpInfo.Variadic {
+						if cmpInfo.Arity > 2 {
+							return Value{}, vm.runtimeError("%s expects %d args, got 2", cmpInfo.Name, cmpInfo.Arity)
+						}
+					} else if cmpInfo.Arity != 2 {
+						return Value{}, vm.runtimeError("%s expects 2 args, got %d", cmpInfo.Name, cmpInfo.Arity)
+					}
 				}
 				sorted, err = mergeSortValues(items, func(x, y Value) (bool, error) {
 					res, err := vm.callValueSync(cmp, []Value{x, y})
@@ -669,6 +673,14 @@ func init() {
 				vm.handlers[a[0].str] = handlerEntry{info: info, fn: a[1]}
 				return Nil(), nil
 			}
+			if g, ok := vm.globals[a[1].str]; ok && g.kind == kindFunction {
+				info, hasInfo := vm.functionInfoOf(g)
+				if !hasInfo {
+					info = FunctionInfo{Name: g.str, Address: int(g.num)}
+				}
+				vm.handlers[a[0].str] = handlerEntry{info: info, fn: g}
+				return Nil(), nil
+			}
 			fn, ok := vm.findFunctionByName(a[1].str)
 			if !ok {
 				return Value{}, vm.runtimeError("registerHandler: handler function not found: %s", a[1].str)
@@ -710,6 +722,53 @@ func init() {
 		"yield": func(vm *VM, _ []Value) (Value, error) {
 			vm.yielded = true
 			return Value{}, ErrYielded
+		},
+		"callApply": func(vm *VM, a []Value) (Value, error) {
+			n := a[1].arrayLen()
+			if n > 255 {
+				return Value{}, vm.runtimeError("callApply: cannot pass more than 255 arguments")
+			}
+			args := make([]Value, n)
+			for i := 0; i < n; i++ {
+				args[i] = a[1].arrayAt(i)
+			}
+			return vm.callValueSync(a[0], args)
+		},
+		"applyDecorator": func(vm *VM, a []Value) (Value, error) {
+			dec, target, ctx := a[0], a[1], a[2]
+			info, hasInfo := vm.functionInfoOf(dec)
+			if !hasInfo {
+				return Value{}, vm.runtimeError("applyDecorator: unknown decorator function")
+			}
+			var decArgs []Value
+			if !info.Variadic && info.Arity == 1 {
+				decArgs = []Value{target}
+			} else if (!info.Variadic && info.Arity == 2) || (info.Variadic && info.Arity <= 2) {
+				decArgs = []Value{target, ctx}
+			} else {
+				return Value{}, vm.runtimeError("applyDecorator: decorator expects %d args, must accept 1 (fn) or 2 (fn, ctx)", info.Arity)
+			}
+			res, err := vm.callValueSync(dec, decArgs)
+			if err != nil {
+				return Value{}, err
+			}
+			if res.kind == kindNil {
+				return target, nil
+			}
+			if res.kind != kindFunction {
+				return Value{}, vm.runtimeError("applyDecorator: decorator must return a function or nil, got %s", typeName(res))
+			}
+			return res, nil
+		},
+		"assert": func(vm *VM, a []Value) (Value, error) {
+			if isTruthy(a[0]) {
+				return a[0], nil
+			}
+			msg := "assertion failed"
+			if len(a) == 2 {
+				msg = a[1].str
+			}
+			return Value{}, vm.runtimeError("assert: %s", msg)
 		},
 	}
 }

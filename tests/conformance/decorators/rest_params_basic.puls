@@ -1,0 +1,16 @@
+function sumAll(...nums) {
+  var total = 0;
+  for (var n of nums) {
+    total += n;
+  }
+  return total;
+}
+
+function joinWith(sep, ...parts) {
+  return arrayJoin(parts, sep);
+}
+
+print(sumAll());
+print(sumAll(1, 2, 3, 4));
+print(joinWith("-"));
+print(joinWith("-", "a", "b", "c"));

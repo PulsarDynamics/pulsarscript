@@ -1,0 +1,25 @@
+import { once } from "pulsar:decorators";
+
+var runs = 0;
+
+@once
+function init(x) {
+  runs += 1;
+  return x == 0 ? nil : x * 10;
+}
+
+print(init(0));
+print(init(5));
+print(runs);
+
+var okRuns = 0;
+
+@once
+function getToken() {
+  okRuns += 1;
+  return "tok-" + string(okRuns);
+}
+
+print(getToken());
+print(getToken());
+print(okRuns);

@@ -167,42 +167,59 @@ describe("Generated docs site and First-App Guide (DX-06)", () => {
     new Function("globalThis", docsDataCode)(sandbox);
     const payload = sandbox.PULSARSCRIPT_DOCS_DATA as {
       meta: {
+        version: string;
+        bytecodeVersion: number;
+        opcodeCount: number;
         totalFunctions: number;
         coreFunctions: number;
         hostFunctions: number;
         conformanceCount: number;
       };
       functions: unknown[];
-      conformanceExamples: { id: string; code: string; expected: string }[];
+      conformanceExamples: { id: string; category: string; code: string; expected: string }[];
       manifestSchema: { required: string[] };
       sdkReference: { bridgeGlobals: unknown[]; cliCommands: unknown[] };
       specMarkdown: string;
       guideMarkdown: string;
+      decoratorsGuideMarkdown: string;
+      decoratorLibraryExports: { name: string }[];
     };
 
-    expect(payload.meta.totalFunctions).toBe(97);
-    expect(payload.meta.coreFunctions).toBe(77);
+    expect(payload.meta.version).toBe("1.3.0");
+    expect(payload.meta.bytecodeVersion).toBe(4);
+    expect(payload.meta.opcodeCount).toBe(53);
+    expect(payload.meta.totalFunctions).toBe(100);
+    expect(payload.meta.coreFunctions).toBe(80);
     expect(payload.meta.hostFunctions).toBe(20);
-    expect(payload.meta.conformanceCount).toBeGreaterThanOrEqual(285);
-    expect(payload.functions.length).toBe(97);
+    expect(payload.meta.conformanceCount).toBeGreaterThanOrEqual(312);
+    expect(payload.functions.length).toBe(100);
     expect(payload.conformanceExamples.length).toBeGreaterThanOrEqual(20);
+    expect(payload.conformanceExamples.some((e) => e.category === "decorators")).toBe(true);
     expect(payload.manifestSchema.required).toEqual(["id", "name", "version", "ui", "permissions"]);
     expect(payload.sdkReference.bridgeGlobals.length).toBeGreaterThanOrEqual(4);
     expect(payload.sdkReference.cliCommands.length).toBeGreaterThanOrEqual(5);
     expect(payload.specMarkdown).toContain("PulsarScript");
     expect(payload.guideMarkdown).toContain("largestFiles");
+    expect(payload.decoratorsGuideMarkdown).toContain("pulsar:decorators");
+    expect(payload.decoratorsGuideMarkdown).toContain("createDecorator");
+    expect(payload.decoratorLibraryExports.length).toBe(13);
 
     const docsHtml = readFileSync(resolve("site/docs.html"), "utf8");
     expect(docsHtml).toContain('href="#docs-main"');
     expect(docsHtml).toContain("docs-global-search");
     expect(docsHtml).toContain("./docs-data.js");
     expect(docsHtml).toContain("./docs.js");
+    expect(docsHtml).toContain('id="decorators"');
+    expect(docsHtml).toContain("docs-decorators-body");
+    expect(docsHtml).toContain("docs-decorators-exports");
     expect(docsHtml.match(/<h1\b/g)?.length).toBe(1);
 
     const indexHtml = readFileSync(resolve("site/index.html"), "utf8");
     expect(indexHtml).toContain('./docs.html');
     expect(indexHtml).toContain('focusgroup="tablist nomemory"');
     expect(indexHtml).toContain('hidden="until-found"');
+    expect(indexHtml).toContain('data-preset="decorators"');
+    expect(indexHtml).toContain('data-hero-preset="decorators"');
     expect(indexHtml).toContain("studio-engine-badge");
     expect(indexHtml).toContain("studio-mock-badge");
     expect(indexHtml).toContain("studio-time-bar");
@@ -212,5 +229,98 @@ describe("Generated docs site and First-App Guide (DX-06)", () => {
     expect(indexHtml).toContain("studio-line-count");
     expect(indexHtml).toContain("hero-lines-pill");
     expect(indexHtml).toContain("has-lines");
+
+    const siteDataCode = readFileSync(resolve("site/site-data.js"), "utf8");
+    const siteSandbox: Record<string, unknown> = {};
+    new Function("globalThis", siteDataCode)(siteSandbox);
+    const sitePayload = siteSandbox.PULSARSCRIPT_SITE_DATA as {
+      examples: { id: string; output: string }[];
+    };
+    const decExample = sitePayload.examples.find((e) => e.id === "decorators");
+    expect(decExample).toBeDefined();
+    expect(decExample!.output).toContain("fib(10): 55");
+    expect(decExample!.output).toContain("[rpc:sumAll] 20");
+    expect(decExample!.output.match(/\[rpc:/g)?.length).toBe(1);
+  });
+
+  test("decorators-guide.md single-file and custom library snippets format, compile, and run identically on TS Interpreter and Go WASM VM", async () => {
+    const guide = readFileSync(resolve("docs/decorators-guide.md"), "utf8");
+    const blocks = extractMarkdownCodeBlocks(guide).filter((b) => b.lang === "puls");
+    expect(blocks.length).toBeGreaterThanOrEqual(5);
+
+    const client = await loadPulsarWasmVM();
+    const tmpRoot = mkdtempSync(join(tmpdir(), "pulsar-dec-guide-"));
+
+    try {
+      let runnableCount = 0;
+      for (let idx = 0; idx < blocks.length; idx++) {
+        const code = blocks[idx].code;
+        expect(() => formatPulsarScript(code)).not.toThrow();
+
+        // Skip relative import/export library files here; tested together below.
+        if (/^\s*export\b/m.test(code) || /^\s*import\b.*"\.\//m.test(code)) {
+          continue;
+        }
+        runnableCount++;
+
+        const filePath = join(tmpRoot, `snippet_${idx}.puls`);
+        writeFileSync(filePath, `${code}\n`, "utf8");
+        const linked = linkModule(filePath);
+        new SemanticAnalyzer().analyze(linked.statements);
+        const chunk = BytecodeCompiler.compile(linked.statements, linked.sources, { debug: true });
+        const bytecodeJson = JSON.stringify(withHeader(chunk, code, pkg.version));
+
+        const interpPrints: string[] = [];
+        const origLog = console.log;
+        console.log = (...args: unknown[]) => interpPrints.push(args.map(String).join(" "));
+        try {
+          const interp = new Interpreter({});
+          interp.interpret(linked.statements, linked.sources);
+        } finally {
+          console.log = origLog;
+        }
+
+        const wasmRaw = await client.runBytecode(bytecodeJson, { mockHost: true, seedMockFS: true });
+        expect(client.version).toBe("1.3.0");
+        expect(wasmRaw.ok).toBe(true);
+        expect(wasmRaw.prints).toEqual(interpPrints);
+      }
+      expect(runnableCount).toBeGreaterThanOrEqual(4);
+
+      // Multi-file custom decorator library example (my-decorators.puls + main.puls).
+      const libBlock = blocks.find((b) => b.code.includes("export const withAudit"));
+      const mainBlock = blocks.find((b) => b.code.includes('import { guardedRpc } from "./my-decorators.puls"'));
+      expect(libBlock).toBeDefined();
+      expect(mainBlock).toBeDefined();
+
+      const scriptsDir = join(tmpRoot, "scripts");
+      mkdirSync(scriptsDir, { recursive: true });
+      const libPath = join(scriptsDir, "my-decorators.puls");
+      const mainPath = join(scriptsDir, "main.puls");
+      writeFileSync(libPath, `${libBlock!.code}\n`, "utf8");
+      writeFileSync(mainPath, `${mainBlock!.code}\n`, "utf8");
+
+      const linked = linkModule(mainPath);
+      new SemanticAnalyzer().analyze(linked.statements);
+      const chunk = BytecodeCompiler.compile(linked.statements, linked.sources, { debug: true });
+      const bytecodeJson = JSON.stringify(withHeader(chunk, mainBlock!.code, pkg.version));
+
+      const interp = new Interpreter({});
+      interp.interpret(linked.statements, linked.sources);
+      expect(interp.handlerNames()).toEqual(["greet"]);
+      expect(toHost(interp.callHandler("greet", ["Ada"]))).toBe("Hello, Ada!");
+
+      const session = client.createSession(bytecodeJson, { mockHost: true, seedMockFS: true });
+      try {
+        expect(session.handlers).toEqual(["greet"]);
+        const res = await session.dispatchHandler("greet", ["Ada"]);
+        expect(res.ok).toBe(true);
+        expect(res.result).toBe("Hello, Ada!");
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

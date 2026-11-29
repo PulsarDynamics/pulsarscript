@@ -88,6 +88,17 @@
     return html;
   }
 
+  function isBrowserRunnablePuls(codeBody) {
+    if (/^\s*export\b/m.test(codeBody)) return false;
+    var importLines = String(codeBody).match(/^\s*import\b.*$/gm) || [];
+    for (var i = 0; i < importLines.length; i++) {
+      if (!/\bfrom\s*"pulsar:decorators"\s*;?/.test(importLines[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function renderMarkdown(mdText, allowStudioButtons) {
     var lines = String(mdText || "").split(/\r?\n/);
     var out = [];
@@ -110,7 +121,7 @@
         var isRunnableSnippet =
           allowStudioButtons &&
           isPulsSnippet &&
-          !/\b(import|export)\b/.test(codeBody);
+          isBrowserRunnablePuls(codeBody);
         var lineCount = countLines(codeBody);
         var lineLabel = lineCount + (lineCount === 1 ? " line" : " lines");
         out.push('<div class="docs-code-wrap">');
@@ -308,6 +319,43 @@
     container.innerHTML = sdkHtml.join("\n") + cliHtml.join("\n");
   }
 
+  function renderDecoratorExports(exportsList, query) {
+    var grid = document.getElementById("docs-decorators-exports");
+    var countEl = document.getElementById("docs-decorators-exports-count");
+    if (!grid) return;
+
+    var q = (query || "").trim().toLowerCase();
+    var list = Array.isArray(exportsList) ? exportsList : [];
+    var filtered = list.filter(function (entry) {
+      if (!q) return true;
+      return (
+        entry.name.toLowerCase().indexOf(q) >= 0 ||
+        entry.signature.toLowerCase().indexOf(q) >= 0 ||
+        entry.doc.toLowerCase().indexOf(q) >= 0 ||
+        "pulsar:decorators".indexOf(q) >= 0
+      );
+    });
+
+    if (countEl) countEl.textContent = filtered.length + " / " + list.length + " Exports";
+
+    grid.innerHTML = filtered
+      .map(function (entry) {
+        return (
+          '<article class="card docs-api-card">' +
+          '<div class="docs-api-head"><code>' +
+          escapeHtml(entry.signature) +
+          '</code><span class="badge badge-core">' +
+          escapeHtml(entry.kind) +
+          "</span></div>" +
+          "<p>" +
+          formatInline(entry.doc) +
+          "</p>" +
+          "</article>"
+        );
+      })
+      .join("\n");
+  }
+
   function renderRegistry(functions, query, providerFilter) {
     var listEl = document.getElementById("docs-registry-list");
     var countEl = document.getElementById("docs-registry-count");
@@ -444,6 +492,17 @@
       });
     }
 
+    var decoratorsBody = document.getElementById("docs-decorators-body");
+    if (decoratorsBody && data.decoratorsGuideMarkdown) {
+      decoratorsBody.innerHTML = renderMarkdown(data.decoratorsGuideMarkdown, true);
+      decoratorsBody.querySelectorAll("[data-open-studio]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var code = decodeURIComponent(btn.getAttribute("data-open-studio") || "");
+          openInStudio(code, "Decorators Guide Snippet");
+        });
+      });
+    }
+
     renderSdkAndTooling(data);
     renderManifestSection(data);
 
@@ -459,6 +518,7 @@
 
     function refreshFilteredViews() {
       var q = searchInput ? searchInput.value : "";
+      renderDecoratorExports(data.decoratorLibraryExports || [], q);
       renderRegistry(data.functions || [], q, providerFilter);
       renderExamples(data.conformanceExamples || [], q);
       if (searchMeta) {

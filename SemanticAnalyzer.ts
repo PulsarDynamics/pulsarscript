@@ -34,6 +34,8 @@ import type { TemplateLiteralExpr } from "./classes/TemplateLiteralExpr";
 import type { FunctionExpr } from "./classes/FunctionExpr";
 import type { ImportStmt } from "./classes/ImportStmt";
 import { ExportStmt } from "./classes/ExportStmt";
+import { classifyBuiltinDecorator } from "./classes/Decorator";
+import { Literal as LiteralExpr } from "./classes/Literal";
 
 export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
     // Built-ins and host calls come from hostapi.json (SPEC §8); they are callable, not values.
@@ -46,6 +48,8 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
     private topLevelVars = new Set<string>();
     /** Top-level `const` names, so a function body cannot assign to one declared later. */
     private topLevelConsts = new Set<string>();
+    /** Top-level decorated `@deprecated` functions for forward-call warnings inside function bodies. */
+    private topLevelDeprecated = new Map<string, { displayName: string; message: string }>();
     /** Nested block depth inside top-level script or functions. */
     private blockDepth = 0;
     /** Warnings emitted during semantic analysis (e.g., calls to deprecated APIs). */
@@ -60,6 +64,24 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
       return this.currentFunction !== FunctionType.NONE && this.topLevelVars.has(name.lexeme);
     }
 
+    private isShadowedName(name: string): boolean {
+      const tok = { type: TokenType.IDENTIFIER, lexeme: name, literal: null, line: 0 } as Token;
+      return this.environment.isDefined(tok) || this.isLaterGlobal(tok);
+    }
+
+    private extractDeprecation(stmt: FunctionStmt): { displayName: string; message: string } | null {
+      for (const dec of stmt.decorators) {
+        const m = classifyBuiltinDecorator(dec, (n) => this.isShadowedName(n));
+        if (m.kind === "deprecated") {
+          const message = m.messageExpr instanceof LiteralExpr && typeof m.messageExpr.value === "string"
+            ? m.messageExpr.value
+            : "";
+          return { displayName: stmt.originalName ?? stmt.name.lexeme, message };
+        }
+      }
+      return null;
+    }
+
     analyze(statements: Stmt[]): void {
       for (const raw of statements) {
         const statement = raw instanceof ExportStmt && raw.declaration ? raw.declaration : raw;
@@ -68,11 +90,18 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
           if (statement.isConst) this.topLevelConsts.add(statement.name.lexeme);
         }
         if (statement instanceof FunctionStmt) {
-          if (this.topLevelVars.has(statement.name.lexeme)) {
+          if (this.topLevelVars.has(statement.name.lexeme) || this.environment.existsInCurrentScope(statement.name)) {
             throw new SemanticError(statement.name, "Variable with this name already declared in this scope.");
           }
-          this.declareFunction(statement.name, statement);
-          this.hoisted.add(statement);
+          if (statement.decorators.length > 0) {
+            this.topLevelVars.add(statement.name.lexeme);
+            this.topLevelConsts.add(statement.name.lexeme);
+            const dep = this.extractDeprecation(statement);
+            if (dep) this.topLevelDeprecated.set(statement.name.lexeme, dep);
+          } else {
+            this.declareFunction(statement.name, statement);
+            this.hoisted.add(statement);
+          }
         }
       }
       this.analyzeStatements(statements);
@@ -235,6 +264,9 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
     for (const param of expr.params) {
       this.declareVariable(param);
     }
+    if (expr.restParam) {
+      this.declareVariable(expr.restParam);
+    }
     const enclosingFunction = this.currentFunction;
     const enclosingLoops = this.loopDepth;
     this.currentFunction = FunctionType.FUNCTION;
@@ -265,12 +297,48 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
   }
 
   visitFunctionStmt(stmt: FunctionStmt): void {
-      if (!this.hoisted.has(stmt)) {
+      let depInfo: { displayName: string; message: string } | null = null;
+      for (const dec of stmt.decorators) {
+        const m = classifyBuiltinDecorator(dec, (n) => this.isShadowedName(n));
+        if (m.kind === "handler") {
+          if (m.args.length > 1) {
+            throw new SemanticError(dec.at, "@handler accepts at most 1 argument (name).");
+          }
+          if (m.nameExpr) this.analyzeExpr(m.nameExpr);
+        } else if (m.kind === "on") {
+          if (m.args.length !== 1 || !m.eventExpr) {
+            throw new SemanticError(dec.at, "@on requires exactly 1 argument (event name).");
+          }
+          this.analyzeExpr(m.eventExpr);
+        } else if (m.kind === "deprecated") {
+          if (m.args.length > 1) {
+            throw new SemanticError(dec.at, "@deprecated accepts at most 1 argument (message).");
+          }
+          if (m.messageExpr) this.analyzeExpr(m.messageExpr);
+          const message = m.messageExpr instanceof LiteralExpr && typeof m.messageExpr.value === "string"
+            ? m.messageExpr.value
+            : "";
+          depInfo = { displayName: stmt.originalName ?? stmt.name.lexeme, message };
+        } else {
+          this.analyzeExpr(m.expr);
+        }
+      }
+
+      if (stmt.decorators.length > 0) {
+        this.declareVariable(stmt.name, true);
+        if (depInfo) {
+          this.environment.defineDeprecated(stmt.name, depInfo);
+        }
+      } else if (!this.hoisted.has(stmt)) {
         this.declareFunction(stmt.name, stmt);
       }
+
       this.beginScope();
       for (const param of stmt.params) {
         this.declareVariable(param);
+      }
+      if (stmt.restParam) {
+        this.declareVariable(stmt.restParam);
       }
       const enclosingFunction = this.currentFunction;
       const enclosingLoops = this.loopDepth;
@@ -353,13 +421,26 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
       const funcDecl = this.environment.isValue(name) ? null : this.environment.getFunction(name);
       if (funcDecl !== null) {
         // User-defined function (shadows a built-in of the same name)
-        if (expr.arguments.length !== funcDecl.params.length) {
+        if (funcDecl.restParam !== null) {
+          if (expr.arguments.length < funcDecl.params.length) {
+            throw new SemanticError(expr.paren, `Expected at least ${funcDecl.params.length} arguments but got ${expr.arguments.length}.`);
+          }
+        } else if (expr.arguments.length !== funcDecl.params.length) {
           throw new SemanticError(expr.paren, `Expected ${funcDecl.params.length} arguments but got ${expr.arguments.length}.`);
         }
         return;
       }
       if (this.environment.isDefined(name) || this.isLaterGlobal(name)) {
-        // A variable holding a function value; its arity is checked when called.
+        // A variable holding a function value (including decorated functions); arity checked at runtime.
+        const dep = this.environment.getDeprecated(name)
+          ?? (this.isLaterGlobal(name) ? this.topLevelDeprecated.get(name.lexeme) ?? null : null);
+        if (dep) {
+          this.warnings.push({
+            line: name.line,
+            column: name.column,
+            message: dep.message ? `${dep.displayName} is deprecated: ${dep.message}` : `${dep.displayName} is deprecated.`,
+          });
+        }
         return;
       }
       // Otherwise it must be a registered built-in or host call; unknown names fail here (D3).
@@ -469,6 +550,7 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
     enclosing: Environment | null;
     values: Map<string, any> = new Map();
     functions: Map<string, FunctionStmt> = new Map();
+    deprecated: Map<string, { displayName: string; message: string }> = new Map();
   
     constructor(enclosing: Environment | null = null) {
       this.enclosing = enclosing;
@@ -480,6 +562,23 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
 
     defineFunction(name: Token, func: FunctionStmt): void {
       this.functions.set(name.lexeme, func);
+    }
+
+    defineDeprecated(name: Token, info: { displayName: string; message: string }): void {
+      this.deprecated.set(name.lexeme, info);
+    }
+
+    getDeprecated(name: Token): { displayName: string; message: string } | null {
+      if (this.deprecated.has(name.lexeme)) {
+        return this.deprecated.get(name.lexeme)!;
+      }
+      if (this.values.has(name.lexeme) || this.functions.has(name.lexeme)) {
+        return null;
+      }
+      if (this.enclosing !== null) {
+        return this.enclosing.getDeprecated(name);
+      }
+      return null;
     }
 
     getFunction(name: Token): FunctionStmt | null {

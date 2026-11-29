@@ -1,0 +1,12 @@
+function id(fn) {
+  return fn;
+}
+
+@id
+function f() {
+  return 1;
+}
+
+f = function() {
+  return 2;
+};

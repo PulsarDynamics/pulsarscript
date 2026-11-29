@@ -1,0 +1,23 @@
+function inspect(fn, ctx) {
+  print(ctx.__pulsarDecoratorContext);
+  print(ctx.kind);
+  print(ctx.name);
+  print(ctx.params);
+  print(ctx.restParam);
+  print(ctx.arity);
+  print(ctx.variadic);
+  return fn;
+}
+
+@inspect
+function fixed(a, b) {
+  return a + b;
+}
+
+@inspect
+function variadic(head, ...tail) {
+  return [head, tail];
+}
+
+print(fixed(1, 2));
+print(variadic("x", 1, 2));

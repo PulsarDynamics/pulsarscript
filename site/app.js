@@ -23,7 +23,7 @@
 
   function highlightPulsar(source) {
     var tokenRe =
-      /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\b0[xX][0-9a-fA-F]+\b|\b(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+      /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|@[A-Za-z_][A-Za-z0-9_]*|\b0[xX][0-9a-fA-F]+\b|\b(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
     var out = [];
     var last = 0;
     var match;
@@ -37,6 +37,8 @@
         out.push('<span class="tok-cmt">' + escapeHtml(tok) + "</span>");
       } else if (tok.startsWith('"') || tok.startsWith("`")) {
         out.push('<span class="tok-str">' + escapeHtml(tok) + "</span>");
+      } else if (tok.startsWith("@")) {
+        out.push('<span class="tok-dec">' + escapeHtml(tok) + "</span>");
       } else if (/^(?:0[xX]|\d|\.)/.test(tok)) {
         out.push('<span class="tok-num">' + escapeHtml(tok) + "</span>");
       } else if (KEYWORDS.has(tok)) {
@@ -265,6 +267,24 @@
         '  return nextId();\n' +
         '});\n' +
         'print("ids: " + jsonStringify(ids));',
+      decorators:
+        'import { memoize } from "pulsar:decorators";\n\n' +
+        'function withTag(tag) {\n' +
+        '  return function(fn, ctx) {\n' +
+        '    return function(...args) {\n' +
+        '      return `[${tag}:${ctx.name}] ` + string(callApply(fn, args));\n' +
+        '    };\n' +
+        '  };\n' +
+        '}\n\n' +
+        '@memoize(16)\n' +
+        'function fib(n) {\n' +
+        '  return n <= 2 ? 1 : fib(n - 1) + fib(n - 2);\n' +
+        '}\n\n' +
+        '@withTag("calc")\n' +
+        'function report(n) {\n' +
+        '  return fib(n);\n' +
+        '}\n' +
+        'print(report(10));',
       cow:
         'var state = { tags: ["rpc"], count: 1 };\n' +
         'var snap = state; // D15 snapshot preserved\n\n' +

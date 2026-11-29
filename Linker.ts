@@ -30,6 +30,7 @@ import { Variable } from "./classes/Variable";
 import { WhileStmt } from "./classes/WhileStmt";
 import { ArrayExpr } from "./classes/ArrayExpr";
 import { ObjectExpr } from "./classes/ObjectExpr";
+import { getVirtualModuleSource, isVirtualModule } from "./stdlib/decorators";
 import type { Expr } from "./interfaces/Expr";
 import type { Stmt } from "./interfaces/Stmt";
 import type { Token } from "./interfaces/Token";
@@ -84,6 +85,9 @@ export function linkModule(entryPath: string, opts: LinkOptions = {}): LinkedPro
     if (!raw) {
       throw new SemanticError(specTok, "Import path cannot be empty.");
     }
+    if (isVirtualModule(raw)) {
+      return raw;
+    }
     const base = resolve(dirname(importerAbs), raw);
     if (existsSync(base)) return base;
     if (!base.endsWith(".puls") && existsSync(base + ".puls")) return base + ".puls";
@@ -94,8 +98,11 @@ export function linkModule(entryPath: string, opts: LinkOptions = {}): LinkedPro
     const existing = loaded.get(absPath);
     if (existing) return existing;
 
+    const virtual = isVirtualModule(absPath);
     let src: string;
-    if (absPath === entryAbs && opts.entrySource !== undefined) {
+    if (virtual) {
+      src = getVirtualModuleSource(absPath)!;
+    } else if (absPath === entryAbs && opts.entrySource !== undefined) {
       src = opts.entrySource;
     } else {
       try {
@@ -110,9 +117,11 @@ export function linkModule(entryPath: string, opts: LinkOptions = {}): LinkedPro
     const statements = new Parser(tokens).parse();
 
     const isEntry = absPath === entryAbs;
-    const displayName = isEntry
-      ? basename(entryAbs)
-      : relative(entryDir, absPath).replace(/\\/g, "/");
+    const displayName = virtual
+      ? absPath
+      : isEntry
+        ? basename(entryAbs)
+        : relative(entryDir, absPath).replace(/\\/g, "/");
     const mod: ParsedModule = {
       absPath,
       displayName,
@@ -194,16 +203,17 @@ export function linkModule(entryPath: string, opts: LinkOptions = {}): LinkedPro
           throw new SemanticError(decl.name, `Identifier '${name}' has already been declared.`);
         }
         const canonicalName = mangle(name);
+        const isDecorated = decl.decorators.length > 0;
         mod.topBindings.set(name, {
           canonicalName,
-          isImportConst: false,
+          isImportConst: isDecorated,
           token: decl.name,
         });
         if (raw instanceof ExportStmt) {
           if (mod.exports.has(name)) {
             throw new SemanticError(decl.name, `Duplicate export '${name}'.`);
           }
-          mod.exports.set(name, { canonicalName, isConst: false });
+          mod.exports.set(name, { canonicalName, isConst: isDecorated });
         }
       }
     }
@@ -392,6 +402,7 @@ function rewriteModuleStatements(mod: ParsedModule): Stmt[] {
       const fnScope = new Set<string>();
       if (expr.name) fnScope.add(expr.name.lexeme);
       for (const p of expr.params) fnScope.add(p.lexeme);
+      if (expr.restParam) fnScope.add(expr.restParam.lexeme);
       scopes.push(fnScope);
       for (const s of expr.body) rewriteStmt(s, false);
       scopes.pop();
@@ -415,6 +426,12 @@ function rewriteModuleStatements(mod: ParsedModule): Stmt[] {
         scopes[scopes.length - 1].add(stmt.name.lexeme);
       }
     } else if (stmt instanceof FunctionStmt) {
+      if (stmt.originalName === undefined) {
+        stmt.originalName = stmt.name.lexeme;
+      }
+      for (const dec of stmt.decorators) {
+        rewriteExpr(dec.expression);
+      }
       if (isTopLevel) {
         const b = mod.topBindings.get(stmt.name.lexeme);
         if (b) stmt.name = rewriteTokenName(stmt.name, b.canonicalName);
@@ -422,6 +439,7 @@ function rewriteModuleStatements(mod: ParsedModule): Stmt[] {
         scopes[scopes.length - 1].add(stmt.name.lexeme);
       }
       const fnScope = new Set<string>(stmt.params.map((p) => p.lexeme));
+      if (stmt.restParam) fnScope.add(stmt.restParam.lexeme);
       scopes.push(fnScope);
       for (const s of stmt.body) rewriteStmt(s, false);
       scopes.pop();

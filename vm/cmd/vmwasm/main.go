@@ -230,7 +230,7 @@ func newMockSandboxHost(caps map[string]bool, seed bool) *mockSandboxHost {
 	}
 	if seed {
 		h.files["/docs/notes.md"] = "# PulsarOS Notes\nSandboxed scripts stay inside their budget."
-		h.files["/docs/spec.md"] = "PulsarScript v1.2 — SPEC v1.0 · Bytecode v3"
+		h.files["/docs/spec.md"] = "PulsarScript v1.3 — SPEC v1.0 · Bytecode v4"
 		h.files["/docs/todo.txt"] = "1. Verify CoW\n2. Gate host calls"
 		h.kv["theme"] = pulsarscriptvm.String("pulsar-dark")
 		h.kv["lastDir"] = pulsarscriptvm.String("/docs")
@@ -947,7 +947,7 @@ func debugDisposeJS(_ js.Value, args []js.Value) any {
 
 func main() {
 	api := map[string]any{
-		"version":              "1.2.0",
+		"version":              "1.3.0",
 		"verifyModule":         js.FuncOf(verifyModuleJS),
 		"disassemble":          js.FuncOf(disassembleJS),
 		"runAsync":             js.FuncOf(runAsyncJS),

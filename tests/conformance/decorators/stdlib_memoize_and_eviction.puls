@@ -1,0 +1,30 @@
+import { memoize } from "pulsar:decorators";
+
+var fibCalls = 0;
+
+@memoize
+function fib(n) {
+  fibCalls += 1;
+  if (n <= 1) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+
+print(fib(10));
+print(fibCalls);
+
+var nilCalls = 0;
+
+@memoize(2)
+function compute(k) {
+  nilCalls += 1;
+  if (k == 0) return nil;
+  return k * 10;
+}
+
+print(compute(0));
+print(compute(0));
+print(compute(1));
+print(compute(2));
+print(compute(1));
+print(compute(0));
+print(nilCalls);

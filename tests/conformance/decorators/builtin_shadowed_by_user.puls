@@ -1,0 +1,24 @@
+function handler(fn) {
+  return function(...args) {
+    return "shadowed:" + callApply(fn, args);
+  };
+}
+
+function on(fn) {
+  return function(...args) {
+    return "on-shadowed:" + callApply(fn, args);
+  };
+}
+
+@handler
+function a() {
+  return "A";
+}
+
+@on
+function b() {
+  return "B";
+}
+
+print(a());
+print(b());

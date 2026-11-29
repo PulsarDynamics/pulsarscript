@@ -7,10 +7,11 @@ import { Lexer } from "../Lexer";
 import { Parser } from "../Parser";
 import { SemanticAnalyzer } from "../SemanticAnalyzer";
 import { BytecodeCompiler } from "../BytecodeCompiler";
-import { Opcode, withHeader, type BytecodeFile } from "../Bytecode";
+import { BYTECODE_VERSION, Opcode, withHeader, type BytecodeFile } from "../Bytecode";
 import { linkModule } from "../Linker";
 import { ImportStmt } from "../classes/ImportStmt";
 import { ExportStmt } from "../classes/ExportStmt";
+import { PULSAR_DECORATORS_EXPORTS, isVirtualModule } from "../stdlib/decorators";
 import { Interpreter, type EventBridge } from "../Interpreter";
 import type { IOBridge } from "../interfaces/IO";
 import { stringify } from "../Values";
@@ -150,6 +151,9 @@ const CORE_CATEGORIES: Record<string, string> = {
   emit: "Events & Runtime",
   sleep: "Events & Runtime",
   yield: "Events & Runtime",
+  callApply: "Events & Runtime",
+  applyDecorator: "Events & Runtime",
+  assert: "Events & Runtime",
 };
 
 function categorize(fn: HostFunction): string {
@@ -303,6 +307,47 @@ print("ids: " + jsonStringify(ids));
 print("type: " + typeOf(nextId) + " -> " + string(nextId));`,
   },
   {
+    id: "decorators",
+    label: "Decorators",
+    title: "Function Decorators & Custom Libraries",
+    summary:
+      "Built-in @handler/@on/@deprecated, the \"pulsar:decorators\" stdlib, and pure PulsarScript decorator libraries using ...args and callApply.",
+    code: `import { memoize, createDecorator, compose } from "pulsar:decorators";
+
+const withTag = createDecorator(function(...opts) {
+  var tag = len(opts) >= 1 && opts[0] != nil ? opts[0] : "app";
+  return function(fn, ctx) {
+    return function(...args) {
+      return \`[\${tag}:\${ctx.name}] \` + string(callApply(fn, args));
+    };
+  };
+});
+
+function doubleResult(fn) {
+  return function(...args) {
+    return callApply(fn, args) * 2;
+  };
+}
+
+@memoize(16)
+function fib(n) {
+  return n <= 2 ? 1 : fib(n - 1) + fib(n - 2);
+}
+
+@handler("calc.score")
+@compose(withTag("rpc"), doubleResult)
+function sumAll(...nums) {
+  return arrayReduce(nums, function(acc, x) { return acc + x; }, 0);
+}
+
+print("fib(10): " + string(fib(10)));
+print(sumAll(2, 3, 5));`,
+    runCustom: (interp, printed) => [
+      ...printed,
+      `handlers: ${interp.handlerNames().join(", ")}`,
+    ],
+  },
+  {
     id: "cow",
     label: "CoW Values",
     title: "Copy-on-Write Value Semantics (D15)",
@@ -401,7 +446,7 @@ try {
     label: "Modules & RPC",
     title: "Linked Modules & File Manager RPC",
     summary:
-      "import/export modules link at build time into a single portable Bytecode v3 bundle with unified source maps across files (examples/file-manager-reference.puls).",
+      "import/export modules link at build time into a single portable Bytecode v4 bundle with unified source maps across files (examples/file-manager-reference.puls).",
     filePath: "examples/file-manager-reference.puls",
     multiFile: true,
     runCustom: (interp, _prints, _emitted) => {
@@ -455,8 +500,16 @@ function buildExamples(): SiteExampleEntry[] {
     } else {
       const tokens = new Lexer(sourceText).scanTokens();
       stmts = new Parser(tokens).parse();
-      if (stmts.some((s) => s instanceof ImportStmt || s instanceof ExportStmt)) {
-        throw new Error(`Unexpected module statement in inline example ${spec.id}`);
+      const hasNonVirtualModule = stmts.some(
+        (s) => s instanceof ExportStmt || (s instanceof ImportStmt && !isVirtualModule(String(s.source.literal ?? ""))),
+      );
+      if (hasNonVirtualModule) {
+        throw new Error(`Unexpected non-virtual module statement in inline example ${spec.id}`);
+      }
+      if (stmts.some((s) => s instanceof ImportStmt)) {
+        const linked = linkModule(resolve("sandbox.puls"), { entrySource: sourceText });
+        stmts = linked.statements;
+        sources = linked.sources;
       }
     }
 
@@ -568,6 +621,7 @@ interface DocsConformanceExample {
 const DOCS_EXAMPLE_CATEGORIES = [
   "basics",
   "closures",
+  "decorators",
   "functions",
   "arrays",
   "objects",
@@ -579,6 +633,17 @@ const DOCS_EXAMPLE_CATEGORIES = [
   "events",
   "operators",
 ];
+
+function hasNonBrowserModuleSyntax(code: string): boolean {
+  if (/^\s*export\b/m.test(code)) return true;
+  const importLines = code.match(/^\s*import\b.*$/gm) ?? [];
+  for (const line of importLines) {
+    if (!/\bfrom\s*"pulsar:decorators"\s*;?/.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function buildConformanceExamples(): DocsConformanceExample[] {
   const root = resolve("tests/conformance");
@@ -617,8 +682,7 @@ function buildConformanceExamples(): DocsConformanceExample[] {
       const code = readFileSync(join(dir, file), "utf8").trimEnd();
       const lines = code.split("\n");
       if (lines.length > 36) continue;
-      const hasModule = /\b(import|export)\b/.test(code);
-      if (hasModule) continue;
+      if (hasNonBrowserModuleSyntax(code)) continue;
 
       picked.push({
         id: `${category}/${stem}`,
@@ -644,8 +708,8 @@ const conformanceExamples = buildConformanceExamples();
 const meta = {
   version: pkg.version,
   specVersion: "1.0",
-  bytecodeVersion: 3,
-  opcodeCount: 52,
+  bytecodeVersion: BYTECODE_VERSION,
+  opcodeCount: 53,
   totalFunctions: functions.length,
   coreFunctions: functions.filter((f) => f.provider === "core").length,
   hostFunctions: functions.filter((f) => f.provider === "host").length,
@@ -665,6 +729,7 @@ await Bun.write(outPath, `${banner}globalThis.PULSARSCRIPT_SITE_DATA = ${JSON.st
 
 const specMarkdown = readFileSync(resolve("SPEC.md"), "utf8");
 const guideMarkdown = readFileSync(resolve("docs/first-app-guide.md"), "utf8");
+const decoratorsGuideMarkdown = readFileSync(resolve("docs/decorators-guide.md"), "utf8");
 const manifestSchema = JSON.parse(readFileSync(resolve("contracts/app_manifest.schema.json"), "utf8"));
 const exampleManifest = JSON.parse(readFileSync(resolve("contracts/fixtures/manifest/valid-full.json"), "utf8"));
 
@@ -675,6 +740,8 @@ const docsPayload = {
   conformanceExamples,
   specMarkdown,
   guideMarkdown,
+  decoratorsGuideMarkdown,
+  decoratorLibraryExports: PULSAR_DECORATORS_EXPORTS,
   manifestSchema,
   exampleManifest,
   sdkReference: {
@@ -721,18 +788,18 @@ const docsPayload = {
       },
       {
         cmd: "bun run compile -- -g -s main.puls main.json",
-        description: "Compiles .puls (linking relative ./ modules) to Bytecode v3 JSON with source maps and local names.",
+        description: "Compiles .puls (linking relative ./ modules and pulsar:decorators) to Bytecode v4 JSON with source maps and local names.",
       },
       {
         cmd: "cd vm && go run ./cmd/vmrun -debug ../main.json",
-        description: "Runs Bytecode v3 inside the Go VM interactive breakpoint & step debugger (DX-05).",
+        description: "Runs Bytecode v4 inside the Go VM interactive breakpoint & step debugger (DX-05).",
       },
     ],
   },
 };
 
 const docsOutPath = new URL("../site/docs-data.js", import.meta.url).pathname;
-const docsBanner = "// Generated by scripts/gen-site-data.ts from SPEC.md, docs/first-app-guide.md, vm/hostapi.json, contracts, and tests/conformance.\n";
+const docsBanner = "// Generated by scripts/gen-site-data.ts from SPEC.md, docs/first-app-guide.md, docs/decorators-guide.md, vm/hostapi.json, contracts, and tests/conformance.\n";
 await Bun.write(
   docsOutPath,
   `${docsBanner}globalThis.PULSARSCRIPT_DOCS_DATA = ${JSON.stringify(docsPayload, null, 2)};\n`,
@@ -772,7 +839,7 @@ const buildRes = await Bun.build({
           }
           return {
             contents:
-              'export function dirname() { return "."; } export function join(...p) { return p.join("/"); } export function resolve(...p) { return p.join("/"); }',
+              'export function dirname() { return "."; } export function basename(p) { return String(p).split("/").pop() || ""; } export function relative(_from, to) { return String(to); } export function join(...p) { return p.join("/"); } export function resolve(...p) { return p.join("/"); }',
             loader: "js",
           };
         });

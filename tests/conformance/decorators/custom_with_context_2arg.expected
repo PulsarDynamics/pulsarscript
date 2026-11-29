@@ -1,0 +1,16 @@
+true
+function
+fixed
+["a", "b"]
+nil
+2
+false
+true
+function
+variadic
+["head"]
+tail
+1
+true
+3
+["x", [1, 2]]

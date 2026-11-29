@@ -1,0 +1,4 @@
+@on
+function badListener() {
+  return nil;
+}

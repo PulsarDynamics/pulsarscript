@@ -1,0 +1,14 @@
+var seen = [];
+
+function recordOnly(fn, ctx) {
+  seen[len(seen)] = ctx.name;
+  return nil;
+}
+
+@recordOnly
+function square(n) {
+  return n * n;
+}
+
+print(seen);
+print(square(5));

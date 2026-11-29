@@ -88,6 +88,14 @@ describe("lexer", () => {
   });
 
   test("unexpected character is an error", () => {
-    expect(() => tokens("1 @ 2")).toThrow(/Unexpected character '@'/);
+    expect(() => tokens("1 # 2")).toThrow(/Unexpected character '#'/);
+  });
+
+  test("decorator @ and rest ... tokens", () => {
+    expect(types("@dec function f(a, ...rest) {}")).toEqual([
+      T.AT, T.IDENTIFIER, T.FUNCTION, T.IDENTIFIER, T.LEFT_PAREN,
+      T.IDENTIFIER, T.COMMA, T.DOT_DOT_DOT, T.IDENTIFIER, T.RIGHT_PAREN,
+      T.LEFT_BRACE, T.RIGHT_BRACE, T.EOF,
+    ]);
   });
 });

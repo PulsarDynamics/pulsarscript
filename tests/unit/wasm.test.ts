@@ -29,7 +29,7 @@ print(arrayJoin(arrayMap([1, 2, 3], function(n) { return string(n * 2); }), "-")
     const bc = compileToBytecode(src);
     const verified = client.verifyModule(bc);
     expect(verified.ok).toBe(true);
-    expect(verified.version).toBe(3);
+    expect(verified.version).toBe(4);
 
     const disasm = client.disassemble(bc);
     expect(disasm.ok).toBe(true);

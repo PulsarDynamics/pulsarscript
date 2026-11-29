@@ -1,0 +1,14 @@
+import { tagResult } from "./.fixtures/lib_decorators.puls";
+
+@tagResult("APP")
+export function greet(who) {
+  return "hello " + who;
+}
+
+@tagResult
+function ping() {
+  return "pong";
+}
+
+print(greet("world"));
+print(ping());

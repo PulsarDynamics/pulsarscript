@@ -33,6 +33,7 @@ import type { TemplateLiteralExpr } from "./classes/TemplateLiteralExpr";
 import type { FunctionExpr } from "./classes/FunctionExpr";
 import type { ImportStmt } from "./classes/ImportStmt";
 import { ExportStmt } from "./classes/ExportStmt";
+import { classifyBuiltinDecorator } from "./classes/Decorator";
 import type { Token } from "./interfaces/Token";
 
 /** A `break` or `continue` waiting for its loop to finish compiling. */
@@ -126,10 +127,16 @@ export class BytecodeCompiler implements ExprVisitor<void>, StmtVisitor<void> {
       this.chunk.fileMap = [];
       this.trackFiles = true;
     }
-    // Hoist: every top-level function is callable from anywhere in the file (SPEC 4.6, D2).
+    // Hoist: every top-level undecorated function is callable from anywhere in the file (SPEC 4.6, D2).
     for (const raw of statements) {
       const stmt = raw instanceof ExportStmt && raw.declaration ? raw.declaration : raw;
-      if (stmt instanceof FunctionStmt) this.hoisted.add(stmt.name.lexeme);
+      if (stmt instanceof FunctionStmt) {
+        if (stmt.decorators.length === 0) {
+          this.hoisted.add(stmt.name.lexeme);
+        } else {
+          this.globalNames.add(stmt.name.lexeme);
+        }
+      }
       if (stmt instanceof VarStmt) this.globalNames.add(stmt.name.lexeme);
     }
     for (const stmt of statements) {
@@ -542,10 +549,23 @@ export class BytecodeCompiler implements ExprVisitor<void>, StmtVisitor<void> {
     this.patchPending(ctx.continues, continueAt);
     this.patchPending(ctx.breaks, exitAt);
   }
-  private compileFunction(name: string, params: Token[], body: Stmt[], selfName: string | null): FunctionEntry {
+  private compileFunction(
+    name: string,
+    params: Token[],
+    body: Stmt[],
+    selfName: string | null,
+    restParam: Token | null = null,
+    allowTopLevelNamed = true
+  ): FunctionEntry {
     const jumpOver = this.emitPlaceholder(Opcode.JUMP);
     const fnAddr = this.chunk.code.length;
-    const isTopLevelNamed = this.frames.length === 1 && this.scopeStack.length === 1 && this.tryDepth === 0 && name !== "" && selfName === null;
+    const isTopLevelNamed =
+      allowTopLevelNamed &&
+      this.frames.length === 1 &&
+      this.scopeStack.length === 1 &&
+      this.tryDepth === 0 &&
+      name !== "" &&
+      selfName === null;
     if (isTopLevelNamed) {
       this.functions.set(name, { name, address: fnAddr, arity: params.length, locals: 0 });
     }
@@ -553,8 +573,15 @@ export class BytecodeCompiler implements ExprVisitor<void>, StmtVisitor<void> {
     for (const p of params) {
       this.declareLocal(p.lexeme);
     }
+    if (restParam !== null) {
+      this.declareLocal(restParam.lexeme);
+    }
     let selfSlot: number | undefined;
-    if (selfName !== null && !params.some((p) => p.lexeme === selfName)) {
+    if (
+      selfName !== null &&
+      !params.some((p) => p.lexeme === selfName) &&
+      restParam?.lexeme !== selfName
+    ) {
       selfSlot = this.declareLocal(selfName);
     }
     for (const st of body) {
@@ -569,6 +596,7 @@ export class BytecodeCompiler implements ExprVisitor<void>, StmtVisitor<void> {
       arity: params.length,
       locals: compiled.nextLocal,
     };
+    if (restParam !== null) entry.variadic = true;
     if (compiled.upvalues.length > 0) entry.upvalues = compiled.upvalues;
     if (selfSlot !== undefined) entry.selfSlot = selfSlot;
     if (this.emitDebug && compiled.localNames.length > 0) entry.localNames = compiled.localNames;
@@ -580,17 +608,178 @@ export class BytecodeCompiler implements ExprVisitor<void>, StmtVisitor<void> {
     return entry;
   }
 
+  private isShadowedName(name: string): boolean {
+    if (this.resolveLocal(name) !== undefined) return true;
+    if (this.resolveUpvalue(this.frames.length - 1, name) !== undefined) return true;
+    if (this.hoisted.has(name) || this.functions.has(name)) return true;
+    if (this.frames.length === 1) {
+      return this.declaredGlobals.has(name);
+    }
+    return this.globalNames.has(name);
+  }
+
+  private emitDecoratorContext(stmt: FunctionStmt, origName: string): number {
+    this.emit(Opcode.CONST, this.addConstant("__pulsarDecoratorContext"));
+    this.emit(Opcode.CONST, this.addConstant(true));
+    this.emit(Opcode.CONST, this.addConstant("kind"));
+    this.emit(Opcode.CONST, this.addConstant("function"));
+    this.emit(Opcode.CONST, this.addConstant("name"));
+    this.emit(Opcode.CONST, this.addConstant(origName));
+    this.emit(Opcode.CONST, this.addConstant("params"));
+    for (const p of stmt.params) {
+      this.emit(Opcode.CONST, this.addConstant(p.lexeme));
+    }
+    this.emit(Opcode.NEW_ARRAY, stmt.params.length);
+    this.emit(Opcode.CONST, this.addConstant("restParam"));
+    this.emit(Opcode.CONST, this.addConstant(stmt.restParam ? stmt.restParam.lexeme : null));
+    this.emit(Opcode.CONST, this.addConstant("arity"));
+    this.emit(Opcode.CONST, this.addConstant(stmt.params.length));
+    this.emit(Opcode.CONST, this.addConstant("variadic"));
+    this.emit(Opcode.CONST, this.addConstant(stmt.restParam !== null));
+    this.emit(Opcode.NEW_OBJECT, 7);
+    const ctxSlot = this.declareLocal("@ctx");
+    this.emit(Opcode.SET_LOCAL, ctxSlot);
+    this.emit(Opcode.POP);
+    return ctxSlot;
+  }
+
   visitFunctionStmt(stmt: FunctionStmt): void {
     const isTop = this.frames.length === 1 && this.scopeStack.length === 1 && this.tryDepth === 0;
-    if (isTop) {
-      this.compileFunction(stmt.name.lexeme, stmt.params, stmt.body, null);
+    if (stmt.decorators.length === 0) {
+      if (isTop) {
+        this.compileFunction(stmt.name.lexeme, stmt.params, stmt.body, null, stmt.restParam, true);
+        return;
+      }
+      const slot = this.declareLocal(stmt.name.lexeme);
+      const entry = this.compileFunction(stmt.name.lexeme, stmt.params, stmt.body, null, stmt.restParam, false);
+      this.emit(Opcode.CLOSURE, entry.address);
+      this.emit(Opcode.SET_LOCAL, slot);
+      this.emit(Opcode.POP);
       return;
     }
-    const slot = this.declareLocal(stmt.name.lexeme);
-    const entry = this.compileFunction(stmt.name.lexeme, stmt.params, stmt.body, null);
+
+    const origName = stmt.originalName ?? stmt.name.lexeme;
+    const classified = stmt.decorators.map((dec) =>
+      classifyBuiltinDecorator(dec, (n) => this.isShadowedName(n))
+    );
+
+    let targetSlot = -1;
+    if (isTop) {
+      if (this.declaredGlobals.has(stmt.name.lexeme)) {
+        throw new SemanticError(stmt.name, "Variable with this name already declared in this scope.");
+      }
+      this.declaredGlobals.add(stmt.name.lexeme);
+    } else {
+      const enclosingScope = this.scopeStack[this.scopeStack.length - 1];
+      if (enclosingScope.has(stmt.name.lexeme)) {
+        throw new Error(`Local '${stmt.name.lexeme}' already declared`);
+      }
+      targetSlot = this.nextLocal;
+      if (this.emitDebug) {
+        this.frame.localNames[targetSlot] = stmt.name.lexeme;
+      }
+      this.nextLocal++;
+    }
+
+    const startLocal = this.nextLocal;
+    this.beginScope();
+    const enterPos = this.emitPlaceholder(Opcode.ENTER_BLOCK);
+    this.openBlocks.push(enterPos);
+
+    // 1. Evaluate decorator expressions top-to-bottom before exposing the function binding.
+    const decSlots: number[] = [];
+    let needsCtx = false;
+    for (let i = 0; i < classified.length; i++) {
+      const c = classified[i];
+      if (c.kind === "handler") {
+        if (c.nameExpr) {
+          this.compileNode(c.nameExpr);
+        } else {
+          this.emit(Opcode.CONST, this.addConstant(origName));
+        }
+        const slot = this.declareLocal(`@d${i}`);
+        this.emit(Opcode.SET_LOCAL, slot);
+        this.emit(Opcode.POP);
+        decSlots.push(slot);
+      } else if (c.kind === "on") {
+        this.compileNode(c.eventExpr!);
+        const slot = this.declareLocal(`@d${i}`);
+        this.emit(Opcode.SET_LOCAL, slot);
+        this.emit(Opcode.POP);
+        decSlots.push(slot);
+      } else if (c.kind === "deprecated") {
+        if (c.messageExpr) {
+          this.compileNode(c.messageExpr);
+          this.emit(Opcode.POP);
+        }
+        decSlots.push(-1);
+      } else {
+        needsCtx = true;
+        this.compileNode(c.expr);
+        const slot = this.declareLocal(`@d${i}`);
+        this.emit(Opcode.SET_LOCAL, slot);
+        this.emit(Opcode.POP);
+        decSlots.push(slot);
+      }
+    }
+
+    // Expose nested binding to the function body before compiling it.
+    if (!isTop) {
+      this.scopeStack[this.scopeStack.length - 2].set(stmt.name.lexeme, targetSlot);
+    }
+
+    // 2. Compile underlying function and bind it.
+    const entry = this.compileFunction(origName, stmt.params, stmt.body, null, stmt.restParam, false);
+    const fnSlot = isTop ? this.declareLocal("@fn") : targetSlot;
     this.emit(Opcode.CLOSURE, entry.address);
-    this.emit(Opcode.SET_LOCAL, slot);
-    this.emit(Opcode.POP);
+    this.emit(Opcode.SET_LOCAL, fnSlot);
+    if (isTop) {
+      this.emit(Opcode.DEFINE_GLOBAL, this.addConstant(stmt.name.lexeme));
+    } else {
+      this.emit(Opcode.POP);
+    }
+
+    // 3. Build ctx object once if needed.
+    const ctxSlot = needsCtx ? this.emitDecoratorContext(stmt, origName) : -1;
+
+    // 4. Apply decorators bottom-to-top.
+    for (let i = classified.length - 1; i >= 0; i--) {
+      const c = classified[i];
+      if (c.kind === "handler") {
+        this.emit(Opcode.GET_LOCAL, decSlots[i]);
+        this.emit(Opcode.GET_LOCAL, fnSlot);
+        this.emit(Opcode.HOST_CALL, this.addConstant("registerHandler"));
+        this.emit(2);
+        this.emit(Opcode.POP);
+      } else if (c.kind === "on") {
+        this.emit(Opcode.GET_LOCAL, decSlots[i]);
+        this.emit(Opcode.GET_LOCAL, fnSlot);
+        this.emit(Opcode.HOST_CALL, this.addConstant("on"));
+        this.emit(2);
+        this.emit(Opcode.POP);
+      } else if (c.kind === "deprecated") {
+        // Compile-time warning only; runtime no-op.
+      } else {
+        this.emit(Opcode.GET_LOCAL, decSlots[i]);
+        this.emit(Opcode.GET_LOCAL, fnSlot);
+        this.emit(Opcode.GET_LOCAL, ctxSlot);
+        this.emit(Opcode.HOST_CALL, this.addConstant("applyDecorator"));
+        this.emit(3);
+        this.emit(Opcode.SET_LOCAL, fnSlot);
+        this.emit(Opcode.POP);
+      }
+    }
+
+    if (isTop) {
+      this.emit(Opcode.GET_LOCAL, fnSlot);
+      this.emit(Opcode.SET_GLOBAL, this.addConstant(stmt.name.lexeme));
+    }
+
+    const newLocals = this.nextLocal - startLocal;
+    this.patchOperand(enterPos, newLocals);
+    this.emit(Opcode.EXIT_BLOCK, newLocals);
+    this.openBlocks.pop();
+    this.endScope(startLocal);
   }
   visitReturnStmt(stmt: ReturnStmt): void {
     if (stmt.value) {
@@ -941,7 +1130,7 @@ export class BytecodeCompiler implements ExprVisitor<void>, StmtVisitor<void> {
   }
 
   visitFunctionExpr(expr: FunctionExpr): void {
-    const entry = this.compileFunction(expr.name?.lexeme ?? "", expr.params, expr.body, expr.name?.lexeme ?? null);
+    const entry = this.compileFunction(expr.name?.lexeme ?? "", expr.params, expr.body, expr.name?.lexeme ?? null, expr.restParam, false);
     this.emit(Opcode.CLOSURE, entry.address);
   }
 
@@ -989,6 +1178,12 @@ export class BytecodeCompiler implements ExprVisitor<void>, StmtVisitor<void> {
       }
       if (calleeName === "pollEvent" && expr.arguments.length === 0) {
         this.emit(Opcode.POLL_EVENT);
+        return;
+      }
+      if (calleeName === "callApply" && expr.arguments.length === 2) {
+        this.compileNode(expr.arguments[0]);
+        this.compileNode(expr.arguments[1]);
+        this.emit(Opcode.CALL_APPLY);
         return;
       }
     }

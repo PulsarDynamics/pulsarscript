@@ -1,0 +1,12 @@
+function doubleResult(fn) {
+  return function(...args) {
+    return callApply(fn, args) * 2;
+  };
+}
+
+@doubleResult
+function add(a, b) {
+  return a + b;
+}
+
+print(add(3, 4));

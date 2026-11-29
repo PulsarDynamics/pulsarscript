@@ -1,0 +1,20 @@
+function outer(mult) {
+  var prefix = "local";
+  function dec(fn) {
+    return function(...args) {
+      return `${prefix}:${callApply(fn, args) * mult}`;
+    };
+  }
+
+  @dec
+  function compute(x) {
+    return x + mult;
+  }
+
+  return compute;
+}
+
+var fn1 = outer(3);
+var fn2 = outer(5);
+print(fn1(4));
+print(fn2(4));

@@ -1,0 +1,10 @@
+import { createDecorator } from "pulsar:decorators";
+
+export const tagResult = createDecorator(function(...args) {
+  var prefix = len(args) > 0 ? args[0] : "TAG";
+  return function(fn, ctx) {
+    return function(...callArgs) {
+      return `${prefix}:${ctx.name}:${callApply(fn, callArgs)}`;
+    };
+  };
+});

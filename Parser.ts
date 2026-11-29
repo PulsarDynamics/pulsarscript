@@ -27,6 +27,7 @@ import { TemplateLiteralExpr } from "./classes/TemplateLiteralExpr";
 import { FunctionExpr } from "./classes/FunctionExpr";
 import { ImportStmt, type ImportSpecifier } from "./classes/ImportStmt";
 import { ExportStmt, type ExportSpecifier } from "./classes/ExportStmt";
+import { Decorator } from "./classes/Decorator";
 import type { Expr } from "./interfaces/Expr";
 import type { Stmt } from "./interfaces/Stmt";
 import type { Token } from "./interfaces/Token";
@@ -76,6 +77,26 @@ export class Parser {
         const line = start.line;
         const startOff = start.startOffset;
         try {
+            if (this.check(TokenType.AT)) {
+                const decorators = this.parseDecorators();
+                if (this.match(TokenType.EXPORT)) {
+                    const exportKw = this.previous();
+                    if (this.check(TokenType.FUNCTION) && this.peekAt(1).type === TokenType.IDENTIFIER) {
+                        this.advance();
+                        const fn = this.function("function", decorators);
+                        fn.line = decorators[0].at.line;
+                        fn.startOffset = decorators[0].at.startOffset;
+                        return this.withLine(decorators[0].at.line, new ExportStmt(exportKw, fn, null), decorators[0].at.startOffset);
+                    }
+                    throw this.error(decorators[0].at, "Decorators can only be applied to function declarations.");
+                }
+                if (this.check(TokenType.FUNCTION) && this.peekAt(1).type === TokenType.IDENTIFIER) {
+                    this.advance();
+                    const fn = this.function("function", decorators);
+                    return this.withLine(decorators[0].at.line, fn, decorators[0].at.startOffset);
+                }
+                throw this.error(decorators[0].at, "Decorators can only be applied to function declarations.");
+            }
             if (this.match(TokenType.IMPORT)) return this.withLine(line, this.importDeclaration(this.previous()), startOff);
             if (this.match(TokenType.EXPORT)) return this.withLine(line, this.exportDeclaration(this.previous()), startOff);
             if (this.match(TokenType.VAR)) return this.withLine(line, this.varDeclaration(), startOff);
@@ -134,9 +155,21 @@ export class Parser {
         if (this.match(TokenType.CONST)) {
             return new ExportStmt(keyword, this.withLine(this.previous().line, this.varDeclaration(true)), null);
         }
+        if (this.check(TokenType.AT)) {
+            const decorators = this.parseDecorators();
+            if (this.check(TokenType.FUNCTION) && this.peekAt(1).type === TokenType.IDENTIFIER) {
+                this.advance();
+                return new ExportStmt(
+                    keyword,
+                    this.withLine(decorators[0].at.line, this.function("function", decorators), decorators[0].at.startOffset),
+                    null
+                );
+            }
+            throw this.error(decorators[0].at, "Decorators can only be applied to function declarations.");
+        }
         if (this.check(TokenType.FUNCTION) && this.peekAt(1).type === TokenType.IDENTIFIER) {
             this.advance();
-            return new ExportStmt(keyword, this.withLine(this.previous().line, this.function("function")), null);
+            return new ExportStmt(keyword, this.withLine(this.previous().line, this.function("function"), this.previous().startOffset), null);
         }
         if (this.match(TokenType.LEFT_BRACE)) {
             const specifiers: ExportSpecifier[] = [];
@@ -174,23 +207,77 @@ export class Parser {
         return new VarStmt(name, initializer, isConst);
     }
 
-    private function(kind: string): FunctionStmt {
-        const name = this.consume(TokenType.IDENTIFIER, `Expect ${kind} name.`);
-        this.consume(TokenType.LEFT_PAREN, `Expect '(' after ${kind} name.`);
-        const parameters: Token[] = [];
+    private parseDecorators(): Decorator[] {
+        const decorators: Decorator[] = [];
+        while (this.match(TokenType.AT)) {
+            const at = this.previous();
+            let expr: Expr;
+            if (this.match(TokenType.LEFT_PAREN)) {
+                const inner = this.expression();
+                this.consume(TokenType.RIGHT_PAREN, "Expect ')' after decorator expression.");
+                expr = this.withLine(at.line, new Grouping(inner), at.startOffset);
+            } else {
+                const ident = this.consume(TokenType.IDENTIFIER, "Expect decorator name after '@'.");
+                expr = this.withLine(ident.line, new Variable(ident), ident.startOffset);
+                while (true) {
+                    if (this.match(TokenType.DOT)) {
+                        const dot = this.previous();
+                        const prop = this.consume(TokenType.IDENTIFIER, "Expect property name after '.'.");
+                        const key = this.withLine(prop.line, new Literal(prop.lexeme), prop.startOffset);
+                        expr = new IndexExpr(expr, key, dot, true);
+                    } else if (this.match(TokenType.LEFT_PAREN)) {
+                        expr = this.finishCall(expr);
+                    } else {
+                        break;
+                    }
+                }
+            }
+            const dec = new Decorator(at, expr);
+            const endTok = this.tokens[Math.max(0, this.current - 1)];
+            if (endTok?.endOffset !== undefined) dec.endOffset = endTok.endOffset;
+            decorators.push(dec);
+        }
+        return decorators;
+    }
+
+    private parseParameterList(): { params: Token[]; restParam: Token | null } {
+        const params: Token[] = [];
+        let restParam: Token | null = null;
         if (!this.check(TokenType.RIGHT_PAREN)) {
             do {
-                if (parameters.length >= 255) {
+                if (params.length + (restParam ? 1 : 0) >= 255) {
                     this.error(this.peek(), "Can't have more than 255 parameters.");
                 }
-                parameters.push(this.consume(TokenType.IDENTIFIER, "Expect parameter name."));
+                if (this.match(TokenType.DOT_DOT_DOT)) {
+                    const rest = this.consume(TokenType.IDENTIFIER, "Expect rest parameter name after '...'.");
+                    if (restParam !== null) {
+                        this.error(rest, "Rest parameter must be the last parameter.");
+                    } else {
+                        restParam = rest;
+                    }
+                    if (this.check(TokenType.COMMA)) {
+                        this.error(this.peek(), "Rest parameter must be the last parameter.");
+                    }
+                } else {
+                    if (restParam !== null) {
+                        this.error(this.peek(), "Rest parameter must be the last parameter.");
+                    }
+                    params.push(this.consume(TokenType.IDENTIFIER, "Expect parameter name."));
+                }
             } while (this.match(TokenType.COMMA));
         }
         this.consume(TokenType.RIGHT_PAREN, "Expect ')' after parameters.");
+        return { params, restParam };
+    }
+
+    private function(kind: string, decorators: Decorator[] = []): FunctionStmt {
+        const name = this.consume(TokenType.IDENTIFIER, `Expect ${kind} name.`);
+        this.consume(TokenType.LEFT_PAREN, `Expect '(' after ${kind} name.`);
+        const { params, restParam } = this.parseParameterList();
 
         this.consume(TokenType.LEFT_BRACE, `Expect '{' before ${kind} body.`);
         const body = this.block();
-        return new FunctionStmt(name, parameters, body, this.previous().line, this.previous().endOffset);
+        return new FunctionStmt(name, params, body, this.previous().line, this.previous().endOffset, restParam, decorators);
     }
 
     private statement(): Stmt {
@@ -580,19 +667,10 @@ export class Parser {
             const keyword = this.previous();
             const name = this.check(TokenType.IDENTIFIER) ? this.advance() : null;
             this.consume(TokenType.LEFT_PAREN, "Expect '(' after function.");
-            const parameters: Token[] = [];
-            if (!this.check(TokenType.RIGHT_PAREN)) {
-                do {
-                    if (parameters.length >= 255) {
-                        this.error(this.peek(), "Can't have more than 255 parameters.");
-                    }
-                    parameters.push(this.consume(TokenType.IDENTIFIER, "Expect parameter name."));
-                } while (this.match(TokenType.COMMA));
-            }
-            this.consume(TokenType.RIGHT_PAREN, "Expect ')' after parameters.");
+            const { params, restParam } = this.parseParameterList();
             this.consume(TokenType.LEFT_BRACE, "Expect '{' before function body.");
             const body = this.block();
-            return new FunctionExpr(keyword, name, parameters, body, this.previous().line, this.previous().endOffset);
+            return new FunctionExpr(keyword, name, params, body, this.previous().line, this.previous().endOffset, restParam);
         }
 
         if (this.match(TokenType.IDENTIFIER)) {
@@ -729,6 +807,7 @@ export class Parser {
             if (this.previous().type === TokenType.SEMICOLON) return;
 
             switch (this.peek().type) {
+                case TokenType.AT:
                 case TokenType.FUNCTION:
                 case TokenType.VAR:
                 case TokenType.FOR:

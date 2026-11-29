@@ -1,0 +1,5 @@
+eval:outer
+eval:inner
+apply:inner
+apply:outer
+outer(inner(x))

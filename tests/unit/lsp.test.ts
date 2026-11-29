@@ -34,7 +34,7 @@ describe("LSP protocol & intelligence (DX-03)", () => {
     expect((out[1] as { id: number }).id).toBe(2);
   });
 
-  test("completions include all 97 vm/hostapi.json entries with types and user symbols", () => {
+  test("completions include all 100 vm/hostapi.json entries with types and user symbols", () => {
     const src = `function myHelper(x) { return x + 1; }\nconst MY_CONST = 9;\n`;
     const items = getCompletions("file:///app/main.puls", src, { line: 2, character: 0 });
     const labels = new Set(items.map((i) => i.label));
@@ -47,7 +47,7 @@ describe("LSP protocol & intelligence (DX-03)", () => {
       expect(item!.detail).toContain(fn.returns);
       expect(item!.documentation?.value).toContain(fn.doc);
     }
-    expect(HOST_FUNCTIONS.length).toBe(97);
+    expect(HOST_FUNCTIONS.length).toBe(100);
   });
 
   test("diagnostics combine syntax, semantic, and manifest capability checks", () => {
@@ -211,7 +211,7 @@ describe("LSP protocol & intelligence (DX-03)", () => {
     expect(exitCode).toBe(0);
   });
 
-  test("VS Code extension metadata and TextMate grammar are valid and cover all 97 host/core APIs", () => {
+  test("VS Code extension metadata and TextMate grammar are valid and cover all 100 host/core APIs", () => {
     const extPkg = JSON.parse(readFileSync(join(REPO, "editors", "vscode", "package.json"), "utf8"));
     expect(extPkg.contributes.languages[0].extensions).toContain(".puls");
     expect(extPkg.contributes.jsonValidation[0].fileMatch).toBe("AppManifest.json");

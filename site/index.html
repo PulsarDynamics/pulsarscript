@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <script>try{var s=localStorage.getItem("color-scheme");if(s==="light"||s==="dark")document.querySelector('meta[name="color-scheme"]').content=s;}catch(e){}</script>
-  <title>PulsarScript v1.2 — Sandboxed Bytecode Scripting for PulsarOS</title>
-  <meta name="description" content="PulsarScript v1.2 is a deterministic, capability-gated scripting language and Go bytecode VM built for PulsarOS apps.">
+  <title>PulsarScript v1.3 — Sandboxed Bytecode Scripting for PulsarOS</title>
+  <meta name="description" content="PulsarScript v1.3 is a deterministic, capability-gated scripting language and Go bytecode VM built for PulsarOS apps.">
   <link rel="icon" type="image/png" href="./pulsar-logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -24,7 +24,7 @@
       <a class="site-logo" href="#overview" aria-current="page">
         <img src="./pulsar-logo.png" alt="" width="34" height="34" class="logo-img">
         <span>PulsarScript</span>
-        <span class="version-pill">v1.2.0</span>
+        <span class="version-pill">v1.3.0</span>
       </a>
 
       <div class="header-actions">
@@ -78,16 +78,16 @@
     <section class="hero" id="overview">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <span class="eyebrow">PulsarOS Runtime · SPEC v1.0 · Bytecode v3</span>
+          <span class="eyebrow">PulsarOS Runtime · SPEC v1.0 · Bytecode v4</span>
           <h1 id="main-content" tabindex="-1">Sandboxed scripts built to <span class="hero-title-accent">stay in the cage.</span></h1>
           <p class="lead">
-            PulsarScript compiles <code>.puls</code> modules to verified Bytecode v3 for PulsarOS apps—pairing closures, Copy-on-Write values, and 97 typed functions with capability gates and uncatchable CPU and memory caps.
+            PulsarScript compiles <code>.puls</code> modules to verified Bytecode v4 for PulsarOS apps—pairing closures, decorators, Copy-on-Write values, and 100 typed functions with capability gates and uncatchable CPU and memory caps.
           </p>
 
           <div class="cta-row">
             <a class="btn btn-primary" href="#playground">Open Script Studio</a>
             <a class="btn btn-secondary" href="./docs.html">Read Generated Docs</a>
-            <a class="btn btn-secondary" href="#api">Explore 97 Functions</a>
+            <a class="btn btn-secondary" href="#api">Explore 100 Functions</a>
           </div>
 
           <div class="cli-strip">
@@ -106,7 +106,7 @@
           <dl class="hero-metrics">
             <div class="metric-card">
               <dt class="metric-label">Dual-Runtime Parity</dt>
-              <dd class="metric-value">285 / 285</dd>
+              <dd class="metric-value">312 / 312</dd>
             </div>
             <div class="metric-card">
               <dt class="metric-label">RPC Dispatch</dt>
@@ -114,11 +114,11 @@
             </div>
             <div class="metric-card">
               <dt class="metric-label">Typed Registry</dt>
-              <dd class="metric-value">97 APIs</dd>
+              <dd class="metric-value">100 APIs</dd>
             </div>
             <div class="metric-card">
               <dt class="metric-label">Bytecode ISA</dt>
-              <dd class="metric-value">52 Opcodes</dd>
+              <dd class="metric-value">53 Opcodes</dd>
             </div>
           </dl>
         </div>
@@ -127,6 +127,7 @@
           <div class="code-panel-bar">
             <div class="hero-preset-bar" role="group" aria-label="Quick-try idioms">
               <button type="button" class="hero-preset-btn" data-hero-preset="closures" aria-pressed="true">Closures</button>
+              <button type="button" class="hero-preset-btn" data-hero-preset="decorators" aria-pressed="false">Decorators</button>
               <button type="button" class="hero-preset-btn" data-hero-preset="cow" aria-pressed="false">CoW Safety</button>
               <button type="button" class="hero-preset-btn" data-hero-preset="cage" aria-pressed="false">Memory Cage</button>
             </div>
@@ -159,13 +160,14 @@
           <span class="eyebrow">Script Studio · Go VM on WebAssembly</span>
           <h2>Edit, format, lint, run, and step-debug in the Go VM cage.</h2>
           <p class="lead">
-            Compiles <code>.puls</code> to Bytecode v3 in-browser and lazy-loads the Go VM on WebAssembly with live step, wall-time, and heap caps—paired with an In-Memory Mock Host (<code>fs</code>, <code>kv</code>, <code>events</code>) and line debugger.
+            Compiles <code>.puls</code> to Bytecode v4 in-browser and lazy-loads the Go VM on WebAssembly with live step, wall-time, and heap caps—paired with an In-Memory Mock Host (<code>fs</code>, <code>kv</code>, <code>events</code>) and line debugger.
           </p>
         </div>
 
         <div class="tabs" id="studio-root">
           <div class="tablist" id="studio-presets" role="group" aria-label="Language &amp; sandbox presets">
             <button type="button" class="filter-btn" data-preset="closures" aria-pressed="true">Closures</button>
+            <button type="button" class="filter-btn" data-preset="decorators" aria-pressed="false">Decorators</button>
             <button type="button" class="filter-btn" data-preset="cow" aria-pressed="false">CoW Values</button>
             <button type="button" class="filter-btn" data-preset="strings" aria-pressed="false">Templates &amp; Sort</button>
             <button type="button" class="filter-btn" data-preset="syntax" aria-pressed="false">JSON &amp; Dates</button>
@@ -251,7 +253,7 @@ print("type: " + typeOf(nextId) + " -> " + string(nextId));</textarea>
                 <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Studio inspector views">
                   <button type="button" role="tab" id="studio-tab-output" aria-controls="studio-panel-output" aria-selected="true" focusgroupstart>Output &amp; Telemetry</button>
                   <button type="button" role="tab" id="studio-tab-debug" aria-controls="studio-panel-debug" aria-selected="false" tabindex="-1">Debugger</button>
-                  <button type="button" role="tab" id="studio-tab-bytecode" aria-controls="studio-panel-bytecode" aria-selected="false" tabindex="-1">Bytecode v3</button>
+                  <button type="button" role="tab" id="studio-tab-bytecode" aria-controls="studio-panel-bytecode" aria-selected="false" tabindex="-1">Bytecode v4</button>
                   <button type="button" role="tab" id="studio-tab-lint" aria-controls="studio-panel-lint" aria-selected="false" tabindex="-1">Lint &amp; Mock Host</button>
                 </div>
 
@@ -335,7 +337,7 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
                     <div class="panel-surface">
                       <div class="code-panel">
                         <div class="code-panel-bar">
-                          <span class="code-panel-title">Compiled Bytecode v3</span>
+                          <span class="code-panel-title">Compiled Bytecode v4</span>
                           <span id="studio-bc-meta">96 words · 13 constants · 3 fn</span>
                         </div>
                         <pre class="code-block" id="studio-disasm" tabindex="0"><code>  0000: JUMP            32  ; line 1
@@ -419,8 +421,8 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
           </li>
           <li class="pipeline-step">
             <span class="step-index">03 · VERIFY</span>
-            <h3>Bytecode v3 + Hash</h3>
-            <p>Emits portable JSON bytecode (52 opcodes, loads v0–v3) with a SHA-256 <code>sourceHash</code>. Go <code>VerifyModule</code> rejects malformed chunks before execution.</p>
+            <h3>Bytecode v4 + Hash</h3>
+            <p>Emits portable JSON bytecode (53 opcodes, loads v0–v4) with a SHA-256 <code>sourceHash</code>. Go <code>VerifyModule</code> rejects malformed chunks before execution.</p>
           </li>
           <li class="pipeline-step">
             <span class="step-index">04 · ENFORCE</span>
@@ -497,7 +499,7 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
                   <span>2,200 ms</span>
                 </div>
                 <div class="bar-row">
-                  <span>v1.2 CoW</span>
+                  <span>v1.3 CoW</span>
                   <div class="bar-fill bar-after" style="--bar-pct: 2%;" aria-hidden="true"></div>
                   <span>10.72 ms</span>
                 </div>
@@ -516,7 +518,7 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
                   <span>2,900 ms</span>
                 </div>
                 <div class="bar-row">
-                  <span>v1.2 CoW</span>
+                  <span>v1.3 CoW</span>
                   <div class="bar-fill bar-after" style="--bar-pct: 1.5%;" aria-hidden="true"></div>
                   <span>6.09 ms</span>
                 </div>
@@ -600,7 +602,7 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
           <span class="eyebrow">Single Source of Truth · vm/hostapi.json</span>
           <h2>Standard Library &amp; Host API Explorer</h2>
           <p class="lead">
-            All 97 functions are shared identically by the compiler, static analyzer, TypeScript interpreter, and Go VM—77 pure core built-ins and 20 capability-gated PulsarOS host calls.
+            All 100 functions are shared identically by the compiler, static analyzer, TypeScript interpreter, and Go VM—80 pure core built-ins and 20 capability-gated PulsarOS host calls.
           </p>
         </div>
 
@@ -613,8 +615,8 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
 
             <div>
               <div class="filter-group" role="group" aria-label="Filter by provider">
-                <button type="button" class="filter-btn" data-provider="all" aria-pressed="true">All (97)</button>
-                <button type="button" class="filter-btn" data-provider="core" aria-pressed="false">Core (77)</button>
+                <button type="button" class="filter-btn" data-provider="all" aria-pressed="true">All (100)</button>
+                <button type="button" class="filter-btn" data-provider="core" aria-pressed="false">Core (80)</button>
                 <button type="button" class="filter-btn" data-provider="host" aria-pressed="false">Host (20)</button>
               </div>
             </div>
@@ -632,14 +634,14 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
         </div>
 
         <div class="api-meta-bar">
-          <span id="api-visible-count">Showing 97 of 97 functions</span>
+          <span id="api-visible-count">Showing 100 of 100 functions</span>
           <span class="visually-hidden" id="api-live-status" role="status"></span>
           <button type="button" class="btn btn-secondary" id="api-reset-btn" hidden>Reset filters</button>
         </div>
 
         <div tabindex="0" role="region" aria-labelledby="api-table-caption" class="table-wrapper">
           <table>
-            <caption id="api-table-caption">PulsarScript v1.2 Registry Functions (vm/hostapi.json)</caption>
+            <caption id="api-table-caption">PulsarScript v1.3 Registry Functions (vm/hostapi.json)</caption>
             <thead>
               <tr>
                 <th scope="col">Signature</th>
@@ -661,7 +663,7 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
           </table>
           <div class="empty-state" id="api-empty-state" hidden>
             <p>No functions match the active search or capability filters.</p>
-            <button type="button" class="btn btn-secondary" id="api-empty-reset">Show all 97 functions</button>
+            <button type="button" class="btn btn-secondary" id="api-empty-reset">Show all 100 functions</button>
           </div>
         </div>
       </div>
@@ -764,10 +766,10 @@ result, err := machine.DispatchHandler("listSorted", []vm.Value{
                       <span class="copy-tip" role="status"></span>
                     </span>
                   </div>
-                  <pre class="code-block" id="qs-code-test" tabindex="0"><code><span class="tok-cmt"># Typecheck + Unit + Parser/Compiler Fuzz Suite (82 tests)</span>
+                  <pre class="code-block" id="qs-code-test" tabindex="0"><code><span class="tok-cmt"># Typecheck + Unit + Parser/Compiler Fuzz Suite (124+ tests)</span>
 bun run typecheck &amp;&amp; bun test
 
-<span class="tok-cmt"># 285-case Dual-Runtime Conformance Suite (TS Interp + Go VM)</span>
+<span class="tok-cmt"># 312-case Dual-Runtime Conformance Suite (TS Interp + Go VM)</span>
 bun run conformance
 
 <span class="tok-cmt"># Go VM with race detector + Benchmarks + Fuzzing</span>
@@ -786,9 +788,9 @@ cd vm &amp;&amp; go test -fuzz=FuzzLoadModuleAndRun -fuzztime=30s</code></pre>
       <div class="container">
         <div class="section-head">
           <span class="eyebrow">Release Completeness · Gate Status</span>
-          <h2>v1.2 Language, VM &amp; Gate G6 Tooling Complete</h2>
+          <h2>v1.3 Language, VM &amp; Gate G6 Tooling Complete</h2>
           <p class="lead">
-            All core language, Go VM, standard library, and hardening deliverables (<code>LANG-01</code>–<code>LANG-18</code>, except deferred interpreter retirement <code>LANG-16</code>) plus Gate G6 tooling in <code>pulsarscript</code> (<code>DX-01</code>–<code>DX-06</code>) and shared manifest contracts (<code>APP-04</code>) are complete.
+            All core language, Go VM, standard library (including decorators and <code>"pulsar:decorators"</code>), and hardening deliverables (<code>LANG-01</code>–<code>LANG-18</code>, except deferred interpreter retirement <code>LANG-16</code>) plus Gate G6 tooling in <code>pulsarscript</code> (<code>DX-01</code>–<code>DX-06</code>) and shared manifest contracts (<code>APP-04</code>) are complete.
           </p>
         </div>
 
@@ -803,14 +805,14 @@ cd vm &amp;&amp; go test -fuzz=FuzzLoadModuleAndRun -fuzztime=30s</code></pre>
           <details class="roadmap-item" open>
             <summary>Gate G6 — Developer Tooling (DX-01 to DX-06 Shipped; DX-07 in pulsaros-api)</summary>
             <div class="accordion-body">
-              <p>Complete developer workflow built on the v1.2 AST, bytecode compiler, Go VM, and shared <code>vm/hostapi.json</code> registry:</p>
+              <p>Complete developer workflow built on the v1.3 AST, bytecode compiler, Go VM, and shared <code>vm/hostapi.json</code> registry:</p>
               <ul class="dx-list">
                 <li><span class="dx-id">DX-01 · Formatter (Done)</span> — AST formatter (<code>bun run fmt</code>) preserving comments and blank lines idempotently across the conformance suite.</li>
                 <li><span class="dx-id">DX-02 · Linter (Done)</span> — Static lints (<code>bun run lint</code>) for unused bindings, shadowing, unknown host calls, and <code>AppManifest.json</code> capability scopes.</li>
                 <li><span class="dx-id">DX-03 · LSP &amp; VS Code (Done)</span> — Stdio Language Server (<code>bun run lsp</code>) and VS Code extension with completion, hover, signatures, go-to-definition, and manifest schema validation.</li>
                 <li><span class="dx-id">DX-04 · Go VM on WASM (Done)</span> — WebAssembly build (<code>site/pulsarvm.wasm</code>) lazy-loaded in Script Studio with an In-Memory Mock Host (<code>fs</code>, <code>kv</code>, <code>events</code>).</li>
                 <li><span class="dx-id">DX-05 · Breakpoint Debugger (Done)</span> — Line-map breakpoints, single-step inspection (<code>In</code>/<code>Over</code>/<code>Out</code>), locals/globals views, and paused wall-time meters in <code>vmrun -debug</code> and Script Studio.</li>
-                <li><span class="dx-id">DX-06 · Generated Release Docs (Done)</span> — Generated documentation portal (<a href="./docs.html"><code>docs.html</code></a>) built from <code>SPEC.md</code>, <code>vm/hostapi.json</code>, manifest schema, first-app guide, and verified conformance examples.</li>
+                <li><span class="dx-id">DX-06 · Generated Release Docs (Done)</span> — Generated documentation portal (<a href="./docs.html"><code>docs.html</code></a>) built from <code>SPEC.md</code>, <code>vm/hostapi.json</code>, manifest schema, first-app guide, decorators guide, <code>stdlib/decorators.ts</code>, and verified conformance examples.</li>
                 <li><span class="dx-id">DX-07 · fruit dev Workbench (pulsaros-api)</span> — Local mock-host iframe + Go VM live-reload harness and <code>fruit create</code> app templates live in the sibling <code>pulsaros-api</code> repository.</li>
               </ul>
             </div>
@@ -831,7 +833,7 @@ cd vm &amp;&amp; go test -fuzz=FuzzLoadModuleAndRun -fuzztime=30s</code></pre>
           <details class="roadmap-item">
             <summary>Compatibility &amp; Deprecation Policy (SPEC §10)</summary>
             <div class="accordion-body">
-              <p>The Go VM maintains backward load compatibility for versions <code>N</code> and <code>N−1</code> (currently supporting Bytecode formats v0, v1, v2, and v3 simultaneously in <code>vm.LoadModule</code>), and enforces structured host-call metadata via <code>vm/hostapi.json</code>.</p>
+              <p>The Go VM maintains backward load compatibility for versions <code>N</code> and <code>N−1</code> (currently supporting Bytecode formats v0, v1, v2, v3, and v4 simultaneously in <code>vm.LoadModule</code>), and enforces structured host-call metadata via <code>vm/hostapi.json</code>.</p>
             </div>
           </details>
         </div>
@@ -844,10 +846,11 @@ cd vm &amp;&amp; go test -fuzz=FuzzLoadModuleAndRun -fuzztime=30s</code></pre>
       <div class="footer-brand">
         <img src="./pulsar-logo.png" alt="" width="34" height="34" class="logo-img">
         <div>
-          <strong>PulsarScript v1.2.0</strong> · SPEC v1.0 · Bytecode v3 · Go module <code>github.com/PulsarDynamics/pulsarscript/vm</code>
+          <strong>PulsarScript v1.3.0</strong> · SPEC v1.0 · Bytecode v4 · Go module <code>github.com/PulsarDynamics/pulsarscript/vm</code>
         </div>
       </div>
       <ul class="footer-links">
+        <li><a href="./docs.html#decorators">Decorators Guide</a></li>
         <li><a href="../SPEC.md">SPEC.md</a></li>
         <li><a href="../QUICK_REFERENCE.md">QUICK_REFERENCE.md</a></li>
         <li><a href="../vm/hostapi.json">vm/hostapi.json</a></li>

@@ -55,7 +55,8 @@ Hosts embed the VM as a Go module: `import pulsarscriptvm "github.com/PulsarDyna
 - ✅ Try/catch exception handling
 - ✅ Arrays: `[1, 2, 3]`, array host calls
 - ✅ Objects: `{name: "value"}`, object host calls  
-- ✅ 53 built-ins and host calls, listed in [`vm/hostapi.json`](vm/hostapi.json) (SPEC §8); unknown names fail at compile time
+- ✅ Function decorators (`@handler`, `@on`, `@deprecated`, `"pulsar:decorators"`, and custom `.puls` decorator libraries) + rest parameters (`...args`)
+- ✅ 100 built-ins and host calls, listed in [`vm/hostapi.json`](vm/hostapi.json) (SPEC §8); unknown names fail at compile time
 - ✅ Source mapping for error line numbers
 - ✅ Default step, time and call-depth budgets (SPEC §7)
 
@@ -202,6 +203,8 @@ pulsarscript/
 ## Documentation
 
 - [Language Specification](./SPEC.md) - Grammar, semantics, built-ins, bytecode format, known defects
+- [First-App Guide](./docs/first-app-guide.md) - Build, lint, compile, and debug a PulsarOS app
+- [Decorators Guide](./docs/decorators-guide.md) - Built-in decorators, `"pulsar:decorators"`, and authoring custom decorator libraries
 - [REPL Guide](./REPL.md) - Interactive shell documentation
 - [Error Reporting](./ERROR_REPORTING.md) - Enhanced error system details
 
@@ -221,7 +224,7 @@ bun run conformance   # conformance suite on the interpreter and the Go VM (buil
 
 ### Releasing the VM
 
-The VM is versioned with the language: tag `vm/vX.Y.Z` on `main` after a change to `vm/` (for example `git tag vm/v0.4.1 && git push origin vm/v0.4.1`), then bump the requirement in pulsaros-api's `go.mod` (`go get github.com/PulsarDynamics/pulsarscript/vm@v0.4.1`).
+The VM is versioned with the language: tag `vm/vX.Y.Z` on `main` after a change to `vm/` (for example `git tag vm/v1.3.0 && git push origin vm/v1.3.0`), then bump the requirement in pulsaros-api's `go.mod` (`go get github.com/PulsarDynamics/pulsarscript/vm@v1.3.0`).
 
 ### Changing the language
 

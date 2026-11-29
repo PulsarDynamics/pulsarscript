@@ -58,6 +58,8 @@ export enum Opcode {
   GET_UPVALUE = 49,   // operand: upvalue slot; pushes captured variable value
   SET_UPVALUE = 50,   // operand: upvalue slot; stores top-of-stack and leaves it on stack
   CLOSE_UPVALUE = 51, // operand: local slot; closes open upvalue pointing to base + slot
+  // Bytecode version 4
+  CALL_APPLY = 52,    // operand: none; pops args array, pops fn, calls fn with spread args
 }
 
 export interface UpvalueDesc {
@@ -70,6 +72,7 @@ export interface FunctionEntry {
   address: number;
   arity: number;
   locals: number;
+  variadic?: boolean;
   upvalues?: UpvalueDesc[];
   selfSlot?: number;
   localNames?: string[];
@@ -94,8 +97,9 @@ export const BYTECODE_FORMAT = "pulsarscript-bytecode";
  *   1: header {format, version, compiler, sourceHash}; otherwise the same as 0.
  *   2: adds INDEX_GET, INDEX_SET, MOD, FUNC, CALL_VALUE and ITER_ITEMS (SPEC v0.5).
  *   3: adds CLOSURE, GET_UPVALUE, SET_UPVALUE, CLOSE_UPVALUE and source maps (SPEC v1.0).
+ *   4: adds CALL_APPLY and FunctionEntry.variadic for rest parameters and decorators.
  */
-export const BYTECODE_VERSION = 3;
+export const BYTECODE_VERSION = 4;
 
 export interface BytecodeHeader {
   format: typeof BYTECODE_FORMAT;

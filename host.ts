@@ -4,6 +4,9 @@ import { SemanticAnalyzer, SemanticError } from "./SemanticAnalyzer";
 import { Interpreter, RuntimeError } from "./Interpreter";
 import { ErrorReporter, formatCallStack } from "./ErrorReporter";
 import type { InterpreterOptions } from "./Interpreter";
+import { linkModule } from "./Linker";
+import { ImportStmt } from "./classes/ImportStmt";
+import { ExportStmt } from "./classes/ExportStmt";
 
 export interface RunResult {
   success: boolean;
@@ -28,11 +31,17 @@ export function runSource(source: string, options?: InterpreterOptions): RunResu
     const lexer = new Lexer(source);
     const tokens = lexer.scanTokens();
     const parser = new Parser(tokens);
-    const statements = parser.parse();
+    let statements = parser.parse();
+    let sources: string[] = [];
+    if (statements.some((s) => s instanceof ImportStmt || s instanceof ExportStmt)) {
+      const linked = linkModule("<memory>.puls", { entrySource: source });
+      statements = linked.statements;
+      sources = linked.sources;
+    }
     const analyzer = new SemanticAnalyzer();
     analyzer.analyze(statements);
     const interpreter = new Interpreter(options);
-    interpreter.interpret(statements);
+    interpreter.interpret(statements, sources);
     return { success: true, interpreter };
   } catch (err: any) {
     if (err instanceof ParseError || err instanceof SemanticError) {

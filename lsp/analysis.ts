@@ -34,6 +34,8 @@ import { TryCatchStmt } from "../classes/TryCatchStmt";
 import { Unary } from "../classes/Unary";
 import { VarStmt } from "../classes/VarStmt";
 import { WhileStmt } from "../classes/WhileStmt";
+import { linkModule } from "../Linker";
+import { isVirtualModule, PULSAR_DECORATORS_EXPORTS, PULSAR_DECORATORS_SPECIFIER } from "../stdlib/decorators";
 import { formatPulsarScript } from "../tools/formatter";
 import { lintPulsarScript } from "../tools/linter";
 
@@ -123,6 +125,21 @@ const PULSARSCRIPT_KEYWORDS = [
   "break", "continue", "print", "try", "catch", "true", "false", "nil",
   "import", "export", "from", "as",
 ];
+
+const BUILTIN_DECORATOR_DOCS: Record<string, { sig: string; doc: string }> = {
+  handler: {
+    sig: "@handler / @handler(name?: string)",
+    doc: "Built-in decorator: registers the decorated function as a host RPC/service handler via `registerHandler`.",
+  },
+  on: {
+    sig: "@on(event: string)",
+    doc: "Built-in decorator: registers the decorated function as an event listener via `on`.",
+  },
+  deprecated: {
+    sig: "@deprecated / @deprecated(message?: string)",
+    doc: "Built-in decorator: emits a compile-time and lint warning on calls to the decorated function.",
+  },
+};
 
 export function uriToPath(uri: string): string | undefined {
   if (!uri) return undefined;
@@ -276,7 +293,10 @@ function parseProgramBestEffort(text: string): ParsedAnalysis {
       const r = tokenToRange(raw.name);
       let params: string[] | undefined;
       if (raw.initializer instanceof FunctionExpr) {
-        params = raw.initializer.params.map((p) => p.lexeme);
+        params = [
+          ...raw.initializer.params.map((p) => p.lexeme),
+          ...(raw.initializer.restParam ? [`...${raw.initializer.restParam.lexeme}`] : []),
+        ];
       }
       const sym: DeclaredSymbol = {
         name: raw.name.lexeme,
@@ -295,6 +315,9 @@ function parseProgramBestEffort(text: string): ParsedAnalysis {
     }
 
     if (raw instanceof FunctionStmt) {
+      for (const dec of raw.decorators) {
+        collectExpr(dec.expression);
+      }
       const sel = tokenToRange(raw.name);
       const fnStart = raw.name.line;
       const fnEnd = raw.endLine ?? scopeEnd;
@@ -302,12 +325,16 @@ function parseProgramBestEffort(text: string): ParsedAnalysis {
         start: sel.start,
         end: { line: Math.max(sel.start.line, fnEnd - 1), character: 1 },
       };
+      const params = [
+        ...raw.params.map((p) => p.lexeme),
+        ...(raw.restParam ? [`...${raw.restParam.lexeme}`] : []),
+      ];
       const sym: DeclaredSymbol = {
         name: raw.name.lexeme,
         kind: "function",
         range: fullRange,
         selectionRange: sel,
-        params: raw.params.map((p) => p.lexeme),
+        params,
         scopeStartLine: scopeStart,
         scopeEndLine: scopeEnd,
         exported: isExported,
@@ -321,6 +348,17 @@ function parseProgramBestEffort(text: string): ParsedAnalysis {
           kind: "param",
           range: pr,
           selectionRange: pr,
+          scopeStartLine: fnStart,
+          scopeEndLine: fnEnd,
+        });
+      }
+      if (raw.restParam) {
+        const rr = tokenToRange(raw.restParam);
+        symbols.push({
+          name: raw.restParam.lexeme,
+          kind: "param",
+          range: rr,
+          selectionRange: rr,
           scopeStartLine: fnStart,
           scopeEndLine: fnEnd,
         });
@@ -441,7 +479,10 @@ function parseProgramBestEffort(text: string): ParsedAnalysis {
           kind: "function",
           range: nr,
           selectionRange: nr,
-          params: e.params.map((p) => p.lexeme),
+          params: [
+            ...e.params.map((p) => p.lexeme),
+            ...(e.restParam ? [`...${e.restParam.lexeme}`] : []),
+          ],
           scopeStartLine: fnStart,
           scopeEndLine: fnEnd,
         });
@@ -453,6 +494,17 @@ function parseProgramBestEffort(text: string): ParsedAnalysis {
           kind: "param",
           range: pr,
           selectionRange: pr,
+          scopeStartLine: fnStart,
+          scopeEndLine: fnEnd,
+        });
+      }
+      if (e.restParam) {
+        const rr = tokenToRange(e.restParam);
+        symbols.push({
+          name: e.restParam.lexeme,
+          kind: "param",
+          range: rr,
+          selectionRange: rr,
           scopeStartLine: fnStart,
           scopeEndLine: fnEnd,
         });
@@ -539,13 +591,20 @@ export function getDiagnostics(uri: string, text: string): LspDiagnostic[] {
   }
 
   if (stmts) {
-    // Run semantic analyzer only on single-file programs without unresolved imports so
-    // imported identifiers aren't falsely flagged before linking.
-    const hasImports = stmts.some((s) => s instanceof ImportStmt);
-    if (!hasImports) {
+    // Run semantic analyzer on single-file programs or programs importing only virtual stdlib modules.
+    const hasFileImports = stmts.some(
+      (s) => s instanceof ImportStmt && !isVirtualModule(String(s.source.literal ?? ""))
+    );
+    const hasVirtualImports = stmts.some(
+      (s) => s instanceof ImportStmt && isVirtualModule(String(s.source.literal ?? ""))
+    );
+    if (!hasFileImports) {
       const analyzer = new SemanticAnalyzer();
       try {
-        analyzer.analyze(stmts);
+        const toAnalyze = hasVirtualImports
+          ? linkModule(filePath ?? "virtual.puls", { entrySource: text }).statements
+          : stmts;
+        analyzer.analyze(toAnalyze);
       } catch (err: unknown) {
         if (err instanceof SemanticError) {
           pushDiag({
@@ -630,6 +689,17 @@ export function getCompletions(uri: string, text: string, position: LspPosition)
     items.push({ label: kw, kind: 14, detail: "keyword" });
   }
 
+  for (const [decName, docInfo] of Object.entries(BUILTIN_DECORATOR_DOCS)) {
+    if (seen.has(decName)) continue;
+    items.push({
+      label: decName,
+      kind: 3,
+      detail: docInfo.sig,
+      documentation: { kind: "markdown", value: `\`\`\`pulsarscript\n${docInfo.sig}\n\`\`\`\n\n${docInfo.doc}` },
+      insertText: decName,
+    });
+  }
+
   void uri;
   return items;
 }
@@ -641,10 +711,26 @@ export function getHover(uri: string, text: string, position: LspPosition): LspH
   if (!tok) return null;
 
   if (tok.type === TokenType.IDENTIFIER) {
+    const tokIdx = analysis.tokens.indexOf(tok);
+    const prevTok = tokIdx > 0 ? analysis.tokens[tokIdx - 1] : undefined;
+    const isAtDecorator = prevTok?.type === TokenType.AT;
+
     const visible = visibleSymbolsAtLine(analysis.symbols, position.line + 1);
     const sym = visible.find((s) => s.name === tok.lexeme);
     if (sym) {
       if (sym.kind === "import" && sym.importSource) {
+        if (isVirtualModule(sym.importSource)) {
+          const vExp = PULSAR_DECORATORS_EXPORTS.find((e) => e.name === (sym.importedName ?? sym.name));
+          if (vExp) {
+            return {
+              range: tokenToRange(tok),
+              contents: {
+                kind: "markdown",
+                value: `\`\`\`pulsarscript\n${vExp.signature}\n\`\`\`\n\n${vExp.doc}\n\nImported from \`${PULSAR_DECORATORS_SPECIFIER}\``,
+              },
+            };
+          }
+        }
         const targetAbs = resolveImportFile(uri, sym.importSource);
         if (targetAbs) {
           const targetAnalysis = parseProgramBestEffort(readFileSync(targetAbs, "utf8"));
@@ -676,6 +762,17 @@ export function getHover(uri: string, text: string, position: LspPosition): LspH
       };
     }
 
+    if (isAtDecorator && BUILTIN_DECORATOR_DOCS[tok.lexeme]) {
+      const info = BUILTIN_DECORATOR_DOCS[tok.lexeme];
+      return {
+        range: tokenToRange(tok),
+        contents: {
+          kind: "markdown",
+          value: `\`\`\`pulsarscript\n${info.sig}\n\`\`\`\n\n${info.doc}`,
+        },
+      };
+    }
+
     const hostFn = lookupHostFunction(tok.lexeme);
     if (hostFn) {
       return {
@@ -703,6 +800,7 @@ export function getDefinition(uri: string, text: string, position: LspPosition):
       (i) => i.sourceToken.line === tok.line && i.sourceToken.column === tok.column
     );
     if (imp) {
+      if (isVirtualModule(imp.source)) return null;
       const targetAbs = resolveImportFile(uri, imp.source);
       if (targetAbs) {
         return {
@@ -745,6 +843,7 @@ export function getDefinition(uri: string, text: string, position: LspPosition):
   if (!sym) return null;
 
   if (sym.kind === "import" && sym.importSource) {
+    if (isVirtualModule(sym.importSource)) return null;
     const targetAbs = resolveImportFile(uri, sym.importSource);
     if (targetAbs) {
       const targetAnalysis = parseProgramBestEffort(readFileSync(targetAbs, "utf8"));

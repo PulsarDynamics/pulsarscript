@@ -43,6 +43,34 @@ function greet(name) {
 var result = greet("World");
 ```
 
+### Decorators & Rest Parameters
+```javascript
+import { memoize, createDecorator } from "pulsar:decorators";
+
+// Custom decorator using ...args + callApply
+const withTag = createDecorator(function(...opts) {
+  var tag = len(opts) >= 1 && opts[0] != nil ? opts[0] : "app";
+  return function(fn, ctx) {
+    return function(...args) {
+      return `[${tag}:${ctx.name}] ` + string(callApply(fn, args));
+    };
+  };
+});
+
+// Built-in @handler/@on/@deprecated need no import
+@memoize(32)
+function fib(n) {
+  return n <= 2 ? 1 : fib(n - 1) + fib(n - 2);
+}
+
+@handler("calc.fib")
+@withTag("rpc")
+function calcFib(n) {
+  return fib(n);
+}
+```
+See [Decorators Guide](./docs/decorators-guide.md) for custom `.puls` decorator libraries and `"pulsar:decorators"` exports.
+
 ### Control Flow
 ```javascript
 // If-else

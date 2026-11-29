@@ -1,0 +1,30 @@
+import { retry } from "pulsar:decorators";
+
+var tries = 0;
+
+@retry(3)
+function flaky(val) {
+  tries += 1;
+  if (tries < 3) {
+    return 1 / 0;
+  }
+  return "ok:" + val;
+}
+
+print(flaky("done"));
+print(tries);
+
+var failTries = 0;
+
+@retry(2)
+function alwaysFail() {
+  failTries += 1;
+  return 1 / 0;
+}
+
+try {
+  alwaysFail();
+} catch (e) {
+  print(e.kind);
+}
+print(failTries);

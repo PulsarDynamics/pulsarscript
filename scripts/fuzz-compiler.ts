@@ -21,7 +21,7 @@ const TOKEN_FRAGMENTS = [
   "true", "false", "nil", "x", "y", "f", "0", "1", "1e3", "0xff", "0x", "1e",
   "\"hi\"", "\"a\\nb\"", "\"\\u{41}\"", "\"\\q\"", "`hi ${", "}`", "`${1}`",
   "+", "-", "*", "/", "%", "=", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "!", "?", ":",
-  "(", ")", "{", "}", "[", "]", ",", ".", ";", "/* comment */", "/*", "// line\n", "\n", " ",
+  "(", ")", "{", "}", "[", "]", ",", ".", "...", "@", "@handler", "@on", "@deprecated", ";", "/* comment */", "/*", "// line\n", "\n", " ",
 ];
 
 const SEEDS = [
@@ -32,6 +32,7 @@ const SEEDS = [
   'for (var ch of "abc") { if (ch == "b") continue; print(ch); }',
   'import { a as b } from "./mod.puls"; export const c = 1e2;',
   'function make(s) { return function(n) { s += n; return s; }; } print(make(1)(2));',
+  'function wrap(fn) { return function(...args) { return callApply(fn, args); }; } @wrap function add(a, b) { return a + b; } print(add(1, 2));',
 ];
 
 const args = process.argv.slice(2);

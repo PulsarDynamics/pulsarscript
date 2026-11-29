@@ -1,0 +1,12 @@
+@deprecated
+function oldOne(x) {
+  return x + 1;
+}
+
+@deprecated("use newTwo instead")
+function oldTwo(x) {
+  return x * 2;
+}
+
+print(oldOne(4));
+print(oldTwo(4));

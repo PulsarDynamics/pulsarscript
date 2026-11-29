@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <script>try{var s=localStorage.getItem("color-scheme");if(s==="light"||s==="dark")document.querySelector('meta[name="color-scheme"]').content=s;}catch(e){}</script>
-  <title>PulsarScript Documentation — Spec, Host API, SDK, Manifest &amp; First-App Guide</title>
-  <meta name="description" content="Generated developer documentation for PulsarScript v1.2: First-App Guide, 97-function Host API registry, verified conformance examples, AppManifest schema, SDK reference, and SPEC v1.0.">
+  <title>PulsarScript Documentation — Decorators, Spec, Host API, SDK, Manifest &amp; First-App Guide</title>
+  <meta name="description" content="Generated developer documentation for PulsarScript v1.3: First-App Guide, Decorators Guide, 100-function Host API registry, verified conformance examples, AppManifest schema, SDK reference, and SPEC v1.0.">
   <link rel="icon" type="image/png" href="./pulsar-logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -23,7 +23,7 @@
       <a class="site-logo" href="./index.html">
         <img src="./pulsar-logo.png" alt="" width="34" height="34" class="logo-img">
         <span>PulsarScript</span>
-        <span class="version-pill" id="docs-version-tag">v1.2 · Docs</span>
+        <span class="version-pill" id="docs-version-tag">v1.3 · Docs</span>
       </a>
 
       <div class="header-actions">
@@ -66,6 +66,7 @@
         </div>
         <nav class="docs-toc" aria-label="On this page">
           <a href="#first-app">First-App Guide</a>
+          <a href="#decorators">Decorators Guide</a>
           <a href="#sdk-tooling">SDK &amp; Tooling</a>
           <a href="#registry">Host &amp; Core API</a>
           <a href="#examples">Conformance Examples</a>
@@ -79,7 +80,7 @@
           <span class="eyebrow">Generated from Single Source of Truth</span>
           <h1>PulsarScript Developer Documentation</h1>
           <p class="lead" id="docs-hero-summary">
-            Every table, signature, and example below is generated directly from <code>SPEC.md</code>, <code>vm/hostapi.json</code>, <code>contracts/app_manifest.schema.json</code>, <code>docs/first-app-guide.md</code>, and verified tests in <code>tests/conformance/</code>.
+            Every table, signature, and example below is generated directly from <code>SPEC.md</code>, <code>vm/hostapi.json</code>, <code>contracts/app_manifest.schema.json</code>, <code>docs/first-app-guide.md</code>, <code>docs/decorators-guide.md</code>, <code>stdlib/decorators.ts</code>, and verified tests in <code>tests/conformance/</code>.
           </p>
           <div class="docs-stat-row" id="docs-stat-row"></div>
         </header>
@@ -90,6 +91,19 @@
             <span class="badge badge-core">docs/first-app-guide.md</span>
           </div>
           <div id="docs-guide-body" class="docs-prose"></div>
+        </section>
+
+        <section id="decorators" class="docs-section" aria-labelledby="decorators-heading">
+          <div class="docs-section-bar">
+            <h2 id="decorators-heading">Decorators Guide</h2>
+            <span class="badge badge-core">docs/decorators-guide.md · pulsar:decorators</span>
+          </div>
+          <div id="docs-decorators-body" class="docs-prose"></div>
+          <div class="docs-section-bar">
+            <h3>Standard Library: <code>"pulsar:decorators"</code></h3>
+            <span class="badge badge-core" id="docs-decorators-exports-count">13 Exports</span>
+          </div>
+          <div id="docs-decorators-exports" class="docs-api-grid"></div>
         </section>
 
         <section id="sdk-tooling" class="docs-section" aria-labelledby="sdk-tooling-heading">
@@ -103,7 +117,7 @@
         <section id="registry" class="docs-section" aria-labelledby="registry-heading">
           <div class="docs-section-bar">
             <h2 id="registry-heading">Host &amp; Core Registry</h2>
-            <span class="badge badge-cap" id="docs-registry-count">97 Functions</span>
+            <span class="badge badge-cap" id="docs-registry-count">100 Functions</span>
           </div>
           <div class="docs-filter-pills" id="docs-registry-filters" role="group" aria-label="Filter functions by provider">
             <button class="filter-btn" type="button" data-provider-filter="all" aria-pressed="true">All</button>

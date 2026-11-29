@@ -1,0 +1,4 @@
+function needTwo(a, b, ...rest) {
+  return [a, b, rest];
+}
+print(needTwo(1));

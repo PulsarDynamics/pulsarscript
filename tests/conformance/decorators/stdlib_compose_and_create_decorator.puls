@@ -1,0 +1,23 @@
+import { compose, createDecorator } from "pulsar:decorators";
+
+const bracket = createDecorator(function(...args) {
+  var tag = len(args) > 0 ? args[0] : "TAG";
+  return function(fn, _ctx) {
+    return function(...callArgs) {
+      return `${tag}[${callApply(fn, callArgs)}]`;
+    };
+  };
+});
+
+@compose(bracket("OUTER"), bracket("INNER"))
+function val(s) {
+  return s;
+}
+
+@bracket
+function plain(s) {
+  return s;
+}
+
+print(val("x"));
+print(plain("y"));

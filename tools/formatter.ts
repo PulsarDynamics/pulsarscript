@@ -10,6 +10,7 @@ import { BlockStmt } from "../classes/BlockStmt";
 import { BreakStmt } from "../classes/BreakStmt";
 import { Call } from "../classes/Call";
 import { ExportStmt } from "../classes/ExportStmt";
+import { Decorator } from "../classes/Decorator";
 import { ExpressionStmt } from "../classes/ExpressionStmt";
 import { ForOfStmt } from "../classes/ForOfStmt";
 import { ForStmt } from "../classes/ForStmt";
@@ -153,6 +154,10 @@ function stmtEndOffset(s: Stmt): number {
 
 function stmtStartLine(s: Stmt): number {
   const anyS = s as unknown as { line?: number };
+  if (s instanceof FunctionStmt && s.decorators.length > 0) return s.decorators[0].at.line;
+  if (s instanceof ExportStmt && s.declaration instanceof FunctionStmt && s.declaration.decorators.length > 0) {
+    return Math.min(s.keyword.line, s.declaration.decorators[0].at.line);
+  }
   if (typeof anyS.line === "number" && anyS.line > 0) return anyS.line;
   if (s instanceof VarStmt) return s.name.line;
   if (s instanceof FunctionStmt) return s.name.line;
@@ -327,7 +332,8 @@ class Formatter {
     if (stmt instanceof ExportStmt) {
       if (stmt.declaration) {
         const inner = this.formatStatement(stmt.declaration, depth);
-        inner[0] = `${pad}export ${inner[0].slice(pad.length)}`;
+        const targetIdx = stmt.declaration instanceof FunctionStmt ? stmt.declaration.decorators.length : 0;
+        inner[targetIdx] = `${pad}export ${inner[targetIdx].slice(pad.length)}`;
         return inner;
       }
       const specs = (stmt.specifiers ?? []).map((s) =>
@@ -345,14 +351,15 @@ class Formatter {
     }
 
     if (stmt instanceof FunctionStmt) {
-      const params = stmt.params.map((p) => p.lexeme).join(", ");
+      const decLines = stmt.decorators.map((d) => this.formatDecorator(d, depth));
+      const params = this.formatParamList(stmt.params, stmt.restParam);
       const header = `${pad}function ${stmt.name.lexeme}(${params})`;
       const maxEnd = typeof stmt.endOffset === "number" ? Math.max(0, stmt.endOffset - 1) : Number.MAX_SAFE_INTEGER;
       const inner = this.formatStatementList(stmt.body, depth + 1, maxEnd);
       if (inner.length === 0) {
-        return [`${header} {}`];
+        return [...decLines, `${header} {}`];
       }
-      return [`${header} {`, ...inner, `${pad}}`];
+      return [...decLines, `${header} {`, ...inner, `${pad}}`];
     }
 
     if (stmt instanceof BlockStmt) {
@@ -649,7 +656,7 @@ class Formatter {
 
     if (e instanceof FunctionExpr) {
       const namePart = e.name ? ` ${e.name.lexeme}` : "";
-      const params = e.params.map((p) => p.lexeme).join(", ");
+      const params = this.formatParamList(e.params, e.restParam);
       const maxEnd = typeof e.endOffset === "number" ? Math.max(0, e.endOffset - 1) : Number.MAX_SAFE_INTEGER;
       const inner = this.formatStatementList(e.body, depth + 1, maxEnd);
       if (inner.length === 0) {
@@ -659,6 +666,18 @@ class Formatter {
     }
 
     throw new Error(`Unsupported expression type in formatter: ${(e as object).constructor.name}`);
+  }
+
+  private formatParamList(params: { lexeme: string }[], restParam: { lexeme: string } | null): string {
+    const parts = params.map((p) => p.lexeme);
+    if (restParam) {
+      parts.push(`...${restParam.lexeme}`);
+    }
+    return parts.join(", ");
+  }
+
+  private formatDecorator(dec: Decorator, depth: number): string {
+    return `${this.indentStr(depth)}@${this.expr(dec.expression, depth)}`;
   }
 }
 

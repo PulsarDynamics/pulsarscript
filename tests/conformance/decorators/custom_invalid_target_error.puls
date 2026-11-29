@@ -1,0 +1,6 @@
+function id(fn) {
+  return fn;
+}
+
+@id
+var x = 1;

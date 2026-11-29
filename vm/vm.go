@@ -69,6 +69,8 @@ const (
 	OpGetUpvalue   byte = 49 // operand: upvalue slot; pushes captured value
 	OpSetUpvalue   byte = 50 // operand: upvalue slot; stores top-of-stack and leaves it on stack
 	OpCloseUpvalue byte = 51 // operand: local slot; closes open upvalue pointing to base + slot
+	// Bytecode version 4:
+	OpCallApply byte = 52 // operand: none; pops args array, pops fn, calls fn with spread args
 )
 
 const (
@@ -469,6 +471,7 @@ type FunctionInfo struct {
 	Address    int           `json:"address"`
 	Arity      int           `json:"arity"`
 	Locals     int           `json:"locals"`
+	Variadic   bool          `json:"variadic,omitempty"`
 	Upvalues   []UpvalueDesc `json:"upvalues,omitempty"`
 	SelfSlot   *int          `json:"selfSlot,omitempty"`
 	LocalNames []string      `json:"localNames,omitempty"`
@@ -585,6 +588,14 @@ func jsonOptFunctions(obj map[string]any, key string) ([]FunctionInfo, error) {
 		if err != nil {
 			return nil, err
 		}
+		var variadic bool
+		if vv, hasVar := m["variadic"]; hasVar && vv != nil {
+			b, ok := vv.(bool)
+			if !ok {
+				return nil, fmt.Errorf("field \"variadic\" must be boolean")
+			}
+			variadic = b
+		}
 		var selfPtr *int
 		if sv, hasSelf := m["selfSlot"]; hasSelf && sv != nil {
 			sn, ok := jsonToInt(sv)
@@ -628,6 +639,7 @@ func jsonOptFunctions(obj map[string]any, key string) ([]FunctionInfo, error) {
 			Address:    addr,
 			Arity:      arity,
 			Locals:     locals,
+			Variadic:   variadic,
 			Upvalues:   upvalues,
 			SelfSlot:   selfPtr,
 			LocalNames: localNames,
@@ -2270,6 +2282,36 @@ func (vm *VM) Step() error {
 		copy(vm.stack[at:], vm.stack[at+1:])
 		vm.stack = vm.stack[:len(vm.stack)-1]
 		return vm.callFunctionValue(callee, argCount)
+	case OpCallApply:
+		argsVal, err := vm.pop()
+		if err != nil {
+			return err
+		}
+		fnVal, err := vm.pop()
+		if err != nil {
+			return err
+		}
+		if fnVal.kind != kindFunction {
+			return fmt.Errorf("callApply: argument 1 (fn) must be function, got %s", typeName(fnVal))
+		}
+		if argsVal.kind != kindArray {
+			return fmt.Errorf("callApply: argument 2 (args) must be array, got %s", typeName(argsVal))
+		}
+		n := argsVal.arrayLen()
+		if n > 255 {
+			return errors.New("callApply: cannot pass more than 255 arguments")
+		}
+		savedLen := len(vm.stack)
+		for i := 0; i < n; i++ {
+			if err := vm.push(argsVal.arrayAt(i)); err != nil {
+				vm.stack = vm.stack[:savedLen]
+				return err
+			}
+		}
+		if err := vm.callFunctionValue(fnVal, n); err != nil {
+			vm.stack = vm.stack[:savedLen]
+			return err
+		}
 	case OpFunc:
 		if vm.ip >= len(code) {
 			return errors.New("missing operand for FUNC")
@@ -2799,6 +2841,17 @@ func (vm *VM) Step() error {
 	return nil
 }
 
+func (vm *VM) functionInfoOf(fn Value) (FunctionInfo, bool) {
+	if fn.kind != kindFunction {
+		return FunctionInfo{}, false
+	}
+	if fn.cl != nil {
+		return fn.cl.fn, true
+	}
+	info, ok := vm.module.Functions[int(fn.num)]
+	return info, ok
+}
+
 // callFunction enters the function at target with argCount arguments on the stack (CALL).
 func (vm *VM) callFunction(target, argCount int) error {
 	return vm.callFunctionValue(Function(target, ""), argCount)
@@ -2817,14 +2870,39 @@ func (vm *VM) callFunctionValue(callee Value, argCount int) error {
 	if target < 0 || target >= len(code) {
 		return fmt.Errorf("call target out of range: %d", target)
 	}
+	if len(vm.frames) >= maxCallDepth {
+		return errors.New("call stack overflow")
+	}
 	info, hasInfo := vm.module.Functions[target]
+	if callee.cl != nil {
+		info = callee.cl.fn
+		hasInfo = true
+	}
 	localCount := argCount
 	if hasInfo {
-		if info.Arity != argCount {
-			name := info.Name
-			if name == "" {
-				name = fmt.Sprintf("fn@%d", target)
+		name := info.Name
+		if name == "" {
+			name = fmt.Sprintf("fn@%d", target)
+		}
+		if info.Variadic {
+			if argCount < info.Arity {
+				return fmt.Errorf("%s expects at least %d args, got %d", name, info.Arity, argCount)
 			}
+			extraCount := argCount - info.Arity
+			if err := vm.checkCollectionSize(extraCount); err != nil {
+				return err
+			}
+			if err := vm.accountAlloc(estCollectionHeader+int64(extraCount)*estElementSlot, 1); err != nil {
+				return err
+			}
+			restElems := make([]Value, extraCount)
+			copy(restElems, vm.stack[base+info.Arity:base+argCount])
+			vm.stack = vm.stack[:base+info.Arity]
+			if err := vm.push(Array(restElems)); err != nil {
+				return err
+			}
+			localCount = info.Arity + 1
+		} else if info.Arity != argCount {
 			return fmt.Errorf("%s expects %d args, got %d", name, info.Arity, argCount)
 		}
 		if info.Locals > localCount {
@@ -2833,9 +2911,6 @@ func (vm *VM) callFunctionValue(callee Value, argCount int) error {
 	}
 	if err := vm.ensureStackSize(base + localCount); err != nil {
 		return err
-	}
-	if len(vm.frames) >= maxCallDepth {
-		return errors.New("call stack overflow")
 	}
 	if info.SelfSlot != nil && *info.SelfSlot >= 0 && base+*info.SelfSlot < len(vm.stack) {
 		vm.stack[base+*info.SelfSlot] = callee
@@ -3217,7 +3292,11 @@ func (vm *VM) PrepareHandlerCall(name string, args []Value) error {
 		return fmt.Errorf("handler not found: %s", name)
 	}
 	fn := h.info
-	if fn.Arity != len(args) {
+	if fn.Variadic {
+		if len(args) < fn.Arity {
+			return fmt.Errorf("handler %s expects at least %d args, got %d", name, fn.Arity, len(args))
+		}
+	} else if fn.Arity != len(args) {
 		return fmt.Errorf("handler %s expects %d args, got %d", name, fn.Arity, len(args))
 	}
 	vm.halted = false
@@ -3227,14 +3306,36 @@ func (vm *VM) PrepareHandlerCall(name string, args []Value) error {
 	vm.stack = vm.stack[:0]
 	vm.rootLocals = 0
 	vm.ip = fn.Address
-	for _, a := range args {
-		if err := vm.push(a); err != nil {
+	pushedCount := len(args)
+	if fn.Variadic {
+		for i := 0; i < fn.Arity; i++ {
+			if err := vm.push(args[i]); err != nil {
+				return err
+			}
+		}
+		extra := len(args) - fn.Arity
+		if err := vm.checkCollectionSize(extra); err != nil {
 			return err
+		}
+		if err := vm.accountAlloc(estCollectionHeader+int64(extra)*estElementSlot, 1); err != nil {
+			return err
+		}
+		restElems := make([]Value, extra)
+		copy(restElems, args[fn.Arity:])
+		if err := vm.push(Array(restElems)); err != nil {
+			return err
+		}
+		pushedCount = fn.Arity + 1
+	} else {
+		for _, a := range args {
+			if err := vm.push(a); err != nil {
+				return err
+			}
 		}
 	}
 	localCount := fn.Locals
-	if localCount < len(args) {
-		localCount = len(args)
+	if localCount < pushedCount {
+		localCount = pushedCount
 	}
 	if err := vm.ensureStackSize(localCount); err != nil {
 		return err
@@ -3296,20 +3397,31 @@ func (vm *VM) DispatchEventWithBudget(name string, payload Value, maxSteps int, 
 	}()
 
 	for _, listener := range listeners {
-		arity := 1
+		fnInfo := FunctionInfo{Name: listener.str, Address: int(listener.num), Arity: 1, Locals: 1}
 		if listener.cl != nil {
-			arity = listener.cl.fn.Arity
+			fnInfo = listener.cl.fn
 		} else if info, ok := vm.module.Functions[int(listener.num)]; ok {
-			arity = info.Arity
+			fnInfo = info
 		}
 		var args []Value
-		switch arity {
-		case 0:
-			args = nil
-		case 1:
-			args = []Value{payload}
-		default:
-			return fmt.Errorf("event %s listener expects 0 or 1 args, got %d", name, arity)
+		if fnInfo.Variadic {
+			switch fnInfo.Arity {
+			case 0:
+				args = []Value{Array([]Value{payload})}
+			case 1:
+				args = []Value{payload, Array(nil)}
+			default:
+				return fmt.Errorf("event %s listener expects 0 or 1 args, got %d", name, fnInfo.Arity)
+			}
+		} else {
+			switch fnInfo.Arity {
+			case 0:
+				args = nil
+			case 1:
+				args = []Value{payload}
+			default:
+				return fmt.Errorf("event %s listener expects 0 or 1 args, got %d", name, fnInfo.Arity)
+			}
 		}
 
 		vm.halted = false
@@ -3327,12 +3439,6 @@ func (vm *VM) DispatchEventWithBudget(name string, payload Value, maxSteps int, 
 			if err := vm.push(a); err != nil {
 				return err
 			}
-		}
-		fnInfo := FunctionInfo{Name: listener.str, Address: int(listener.num), Arity: arity, Locals: arity}
-		if listener.cl != nil {
-			fnInfo = listener.cl.fn
-		} else if info, ok := vm.module.Functions[int(listener.num)]; ok {
-			fnInfo = info
 		}
 		localCount := fnInfo.Locals
 		if localCount < len(args) {
@@ -3394,11 +3500,12 @@ const (
 	// BytecodeFormat is the "format" field of every PulsarScript bytecode file.
 	BytecodeFormat = "pulsarscript-bytecode"
 	// BytecodeVersion is the newest format version this VM reads; compile.ts writes it.
-	BytecodeVersion = 3
+	BytecodeVersion = 4
 	// MinBytecodeVersion is the oldest version still loaded: 0 is a file without a header,
 	// written before SPEC v0.4, which is otherwise identical to version 1. Version 2
 	// (SPEC v0.5) adds INDEX_GET, INDEX_SET, MOD, FUNC, CALL_VALUE and ITER_ITEMS. Version 3
-	// (SPEC v1.0) adds CLOSURE, GET_UPVALUE, SET_UPVALUE, CLOSE_UPVALUE and source maps.
+	// (SPEC v1.0) adds CLOSURE, GET_UPVALUE, SET_UPVALUE, CLOSE_UPVALUE and source maps. Version 4
+	// adds CALL_APPLY and variadic function metadata.
 	MinBytecodeVersion = 0
 )
 

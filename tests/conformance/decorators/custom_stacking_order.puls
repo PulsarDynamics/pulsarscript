@@ -1,0 +1,17 @@
+function makeTag(label) {
+  print("eval:" + label);
+  return function(fn) {
+    print("apply:" + label);
+    return function(...args) {
+      return label + "(" + callApply(fn, args) + ")";
+    };
+  };
+}
+
+@makeTag("outer")
+@makeTag("inner")
+function core() {
+  return "x";
+}
+
+print(core());

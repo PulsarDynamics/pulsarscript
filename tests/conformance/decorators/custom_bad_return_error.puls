@@ -1,0 +1,8 @@
+function badDec(fn) {
+  return 123;
+}
+
+@badDec
+function f() {
+  return 1;
+}

@@ -1,0 +1,6 @@
+[mul] call(3, 4)
+[mul] -> 12
+12
+[API] call("ada")
+[API] -> hi ada
+hi ada

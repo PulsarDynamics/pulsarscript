@@ -15,6 +15,8 @@ import { ErrorReporter } from "../ErrorReporter";
 import type { FileEntry, IOBridge } from "../interfaces/IO";
 import { ImportStmt } from "../classes/ImportStmt";
 import { ExportStmt } from "../classes/ExportStmt";
+import { linkModule } from "../Linker";
+import { isVirtualModule } from "../stdlib/decorators";
 import { stringify } from "../Values";
 import { formatPulsarScript } from "../tools/formatter";
 import { lintPulsarScript, type LintDiagnostic } from "../tools/linter";
@@ -164,7 +166,7 @@ function disassembleChunk(chunk: Chunk, maxLines = 48): string {
 function createSandboxHost(caps: SandboxCapabilities) {
   const files = new Map<string, string>([
     ["/docs/notes.md", "# PulsarOS Notes\nSandboxed scripts stay inside their budget."],
-    ["/docs/spec.md", "PulsarScript v1.2 — SPEC v1.0 · Bytecode v3"],
+    ["/docs/spec.md", "PulsarScript v1.3 — SPEC v1.0 · Bytecode v4"],
     ["/docs/todo.txt", "1. Verify CoW\n2. Gate host calls"],
   ]);
   const kvStore = new Map<string, unknown>([
@@ -324,9 +326,12 @@ export function compileAndRun(source: string, opts: RunOptions = {}): RunResult 
 
   try {
     const tokens = new Lexer(source).scanTokens();
-    const stmts = new Parser(tokens).parse();
+    let stmts = new Parser(tokens).parse();
 
-    if (stmts.some((s) => s instanceof ImportStmt || s instanceof ExportStmt)) {
+    const hasNonVirtualModuleStmt = stmts.some(
+      (s) => s instanceof ExportStmt || (s instanceof ImportStmt && !isVirtualModule(String(s.source.literal ?? "")))
+    );
+    if (hasNonVirtualModuleStmt) {
       return {
         ok: false,
         stage: "semantic",
@@ -349,9 +354,16 @@ export function compileAndRun(source: string, opts: RunOptions = {}): RunResult 
       };
     }
 
+    let sources = ["sandbox.puls"];
+    if (stmts.some((s) => s instanceof ImportStmt)) {
+      const linked = linkModule("sandbox.puls", { entrySource: source });
+      stmts = linked.statements;
+      sources = linked.sources;
+    }
+
     const analyzer = new SemanticAnalyzer();
     analyzer.analyze(stmts);
-    const chunk = BytecodeCompiler.compile(stmts, ["sandbox.puls"]);
+    const chunk = BytecodeCompiler.compile(stmts, sources);
     disassembly = disassembleChunk(chunk);
     opcodeCount = chunk.code.length;
     constantCount = chunk.constants.length;
@@ -375,7 +387,7 @@ export function compileAndRun(source: string, opts: RunOptions = {}): RunResult 
     };
 
     try {
-      interp.interpret(stmts, ["sandbox.puls"]);
+      interp.interpret(stmts, sources);
     } finally {
       console.log = origLog;
     }
@@ -493,9 +505,12 @@ export function compileForWasm(source: string): WasmCompileResult {
   const reporter = new ErrorReporter(source);
   try {
     const tokens = new Lexer(source).scanTokens();
-    const stmts = new Parser(tokens).parse();
+    let stmts = new Parser(tokens).parse();
 
-    if (stmts.some((s) => s instanceof ImportStmt || s instanceof ExportStmt)) {
+    const hasNonVirtualModuleStmt = stmts.some(
+      (s) => s instanceof ExportStmt || (s instanceof ImportStmt && !isVirtualModule(String(s.source.literal ?? "")))
+    );
+    if (hasNonVirtualModuleStmt) {
       return {
         ok: false,
         stage: "semantic",
@@ -508,10 +523,17 @@ export function compileForWasm(source: string): WasmCompileResult {
       };
     }
 
+    let sources = ["sandbox.puls"];
+    if (stmts.some((s) => s instanceof ImportStmt)) {
+      const linked = linkModule("sandbox.puls", { entrySource: source });
+      stmts = linked.statements;
+      sources = linked.sources;
+    }
+
     const analyzer = new SemanticAnalyzer();
     analyzer.analyze(stmts);
 
-    const chunk = BytecodeCompiler.compile(stmts, ["sandbox.puls"], { debug: true });
+    const chunk = BytecodeCompiler.compile(stmts, sources, { debug: true });
     const filePayload = withHeader(chunk, source, pkg.version);
     return {
       ok: true,

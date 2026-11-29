@@ -1,6 +1,6 @@
 # Build Your First PulsarOS App: Disk Peek
 
-This guide walks you from zero to a tested, formatted, linted, and debugged PulsarOS app using **PulsarScript v1.2** (`SPEC.md` v1.0, Bytecode v3).
+This guide walks you from zero to a tested, formatted, linted, and debugged PulsarOS app using **PulsarScript v1.3** (`SPEC.md` v1.0, Bytecode v4).
 
 By the end, you will have **Disk Peek** (`com.example.disk-peek`): a multi-module app with an RPC handler `largestFiles(dir)` that lists a directory via `fsList`, filters out subfolders, sorts files descending by byte size, keeps the top three, and formats a multi-line summary with native `\n` string escapes.
 
@@ -177,7 +177,7 @@ Run the PulsarScript developer tools from your repo root before testing on the V
    bun run lint disk-peek/scripts/main.puls
    ```
 
-3. **Compile** to Bytecode v3 JSON (`-g` emits local variable names into debug metadata so step debuggers can label stack frames cleanly):
+3. **Compile** to Bytecode v4 JSON (`-g` emits local variable names into debug metadata so step debuggers can label stack frames cleanly):
 
    ```bash
    bun run compile -- -g -s disk-peek/scripts/main.puls disk-peek/scripts/main.json
