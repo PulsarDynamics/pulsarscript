@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+
+# AI Agent Entry Points
+# https://pulsarscript.pulsarsoftwares.com/llms.txt
+# https://pulsarscript.pulsarsoftwares.com/llms-full.txt
+
+Sitemap: https://pulsarscript.pulsarsoftwares.com/sitemap.xml

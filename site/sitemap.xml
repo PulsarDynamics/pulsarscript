@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/llms.txt</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/llms-full.txt</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/spec.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/quick-reference.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/first-app-guide.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/decorators-guide.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/security.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/errors.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/ai-guide.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/benchmarks.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/stdlib.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/host-api.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/manifest.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/examples.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/examples/file-manager-reference.puls</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/examples/file-manager-utils.puls</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/schemas/version-metadata.json</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/schemas/hostapi.json</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/schemas/stdlib.json</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/schemas/app-manifest.schema.json</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/schemas/bytecode-opcodes.json</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/schemas/runtime-limits.json</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/schemas/conformance-examples.json</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/schemas/benchmarks.json</loc></url>
+</urlset>

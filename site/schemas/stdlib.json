@@ -1,0 +1,1750 @@
+{
+  "version": "1.3.0",
+  "specVersion": "1.0",
+  "coreFunctionCount": 80,
+  "functions": [
+    {
+      "name": "typeOf",
+      "signature": "typeOf(value)",
+      "provider": "core",
+      "capability": null,
+      "category": "Types & Coercion",
+      "params": [
+        {
+          "name": "value",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Type name: nil, number, string, boolean, array or object."
+    },
+    {
+      "name": "string",
+      "signature": "string(value)",
+      "provider": "core",
+      "capability": null,
+      "category": "Types & Coercion",
+      "params": [
+        {
+          "name": "value",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Printed form of a value (§3.2)."
+    },
+    {
+      "name": "number",
+      "signature": "number(value)",
+      "provider": "core",
+      "capability": null,
+      "category": "Types & Coercion",
+      "params": [
+        {
+          "name": "value",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number|nil",
+      "doc": "Numbers as-is; true/false to 1/0; a decimal-literal string to its number; anything else to nil."
+    },
+    {
+      "name": "concat",
+      "signature": "concat(...parts)",
+      "provider": "core",
+      "capability": null,
+      "category": "Types & Coercion",
+      "params": [
+        {
+          "name": "parts",
+          "type": "any",
+          "optional": false,
+          "variadic": true
+        }
+      ],
+      "returns": "string",
+      "doc": "Joins the printed forms of all arguments."
+    },
+    {
+      "name": "len",
+      "signature": "len(value)",
+      "provider": "core",
+      "capability": null,
+      "category": "Types & Coercion",
+      "params": [
+        {
+          "name": "value",
+          "type": "string|array",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Length of a string in Unicode code points, or of an array."
+    },
+    {
+      "name": "abs",
+      "signature": "abs(n)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Absolute value."
+    },
+    {
+      "name": "floor",
+      "signature": "floor(n)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Largest integer not greater than n."
+    },
+    {
+      "name": "ceil",
+      "signature": "ceil(n)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Smallest integer not less than n."
+    },
+    {
+      "name": "round",
+      "signature": "round(n)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Nearest integer; halves round up (toward +Infinity), as in JavaScript."
+    },
+    {
+      "name": "sqrt",
+      "signature": "sqrt(n)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Square root; NaN for negative n."
+    },
+    {
+      "name": "pow",
+      "signature": "pow(base, exponent)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "base",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "exponent",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "base raised to exponent."
+    },
+    {
+      "name": "min",
+      "signature": "min(a, b)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "a",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "b",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Smaller of a and b."
+    },
+    {
+      "name": "max",
+      "signature": "max(a, b)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "a",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "b",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Larger of a and b."
+    },
+    {
+      "name": "clamp",
+      "signature": "clamp(n, lo, hi)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "lo",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "hi",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "min(max(n, lo), hi)."
+    },
+    {
+      "name": "isInteger",
+      "signature": "isInteger(value)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "value",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "boolean",
+      "doc": "True for a number with no fractional part."
+    },
+    {
+      "name": "isFinite",
+      "signature": "isFinite(value)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "value",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "boolean",
+      "doc": "True for a number that is not NaN or ±Infinity."
+    },
+    {
+      "name": "sin",
+      "signature": "sin(n)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Sine of n in radians."
+    },
+    {
+      "name": "cos",
+      "signature": "cos(n)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Cosine of n in radians."
+    },
+    {
+      "name": "tan",
+      "signature": "tan(n)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Tangent of n in radians."
+    },
+    {
+      "name": "atan2",
+      "signature": "atan2(y, x)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "y",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Two-argument arctangent of y/x in radians."
+    },
+    {
+      "name": "log",
+      "signature": "log(n)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Natural logarithm of n."
+    },
+    {
+      "name": "log10",
+      "signature": "log10(n)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Base-10 logarithm of n."
+    },
+    {
+      "name": "exp",
+      "signature": "exp(n)",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [
+        {
+          "name": "n",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Euler's number e raised to the power n."
+    },
+    {
+      "name": "mathPi",
+      "signature": "mathPi()",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [],
+      "returns": "number",
+      "doc": "The ratio of a circle's circumference to its diameter (pi)."
+    },
+    {
+      "name": "mathE",
+      "signature": "mathE()",
+      "provider": "core",
+      "capability": null,
+      "category": "Math",
+      "params": [],
+      "returns": "number",
+      "doc": "Euler's number (e)."
+    },
+    {
+      "name": "toUpper",
+      "signature": "toUpper(s)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Upper case (Unicode simple case mapping)."
+    },
+    {
+      "name": "toLower",
+      "signature": "toLower(s)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Lower case (Unicode simple case mapping)."
+    },
+    {
+      "name": "trim",
+      "signature": "trim(s)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Removes leading and trailing whitespace."
+    },
+    {
+      "name": "indexOf",
+      "signature": "indexOf(s, sub, start?)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "sub",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "start",
+          "type": "number",
+          "optional": true,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Code-point index of the first occurrence of sub at or after start (default 0), or -1."
+    },
+    {
+      "name": "lastIndexOf",
+      "signature": "lastIndexOf(s, sub, start?)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "sub",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "start",
+          "type": "number",
+          "optional": true,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Code-point index of the last occurrence of sub at or before start (default end), or -1."
+    },
+    {
+      "name": "split",
+      "signature": "split(s, sep)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "sep",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "array",
+      "doc": "Splits s by sep (or into code points when sep is empty)."
+    },
+    {
+      "name": "replace",
+      "signature": "replace(s, target, replacement)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "target",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "replacement",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Replaces all non-overlapping occurrences of target with replacement."
+    },
+    {
+      "name": "startsWith",
+      "signature": "startsWith(s, prefix)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "prefix",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "boolean",
+      "doc": "Whether s begins with prefix."
+    },
+    {
+      "name": "endsWith",
+      "signature": "endsWith(s, suffix)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "suffix",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "boolean",
+      "doc": "Whether s ends with suffix."
+    },
+    {
+      "name": "repeat",
+      "signature": "repeat(s, count)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "count",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Concatenates count copies of s (count truncated toward zero; non-negative)."
+    },
+    {
+      "name": "padStart",
+      "signature": "padStart(s, length, fill?)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "length",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "fill",
+          "type": "string",
+          "optional": true,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Pads the start of s with fill (default space) up to length code points."
+    },
+    {
+      "name": "padEnd",
+      "signature": "padEnd(s, length, fill?)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "length",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "fill",
+          "type": "string",
+          "optional": true,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Pads the end of s with fill (default space) up to length code points."
+    },
+    {
+      "name": "charCodeAt",
+      "signature": "charCodeAt(s, index)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "index",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number|nil",
+      "doc": "Unicode code point at code-point index, or nil if out of range."
+    },
+    {
+      "name": "fromCharCode",
+      "signature": "fromCharCode(code)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "code",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Single-character string for Unicode scalar value code."
+    },
+    {
+      "name": "substr",
+      "signature": "substr(s, start, length)",
+      "provider": "core",
+      "capability": null,
+      "category": "Strings",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "start",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "length",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Up to length code points from start (both truncated toward zero; negative values are errors)."
+    },
+    {
+      "name": "parseInt",
+      "signature": "parseInt(s, base)",
+      "provider": "core",
+      "capability": null,
+      "category": "Types & Coercion",
+      "params": [
+        {
+          "name": "s",
+          "type": "string|number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "base",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number|nil",
+      "doc": "Whole string as an integer in base 2-36 (optional sign, surrounding whitespace); nil if any character is not a digit of the base."
+    },
+    {
+      "name": "parseFloat",
+      "signature": "parseFloat(s)",
+      "provider": "core",
+      "capability": null,
+      "category": "Types & Coercion",
+      "params": [
+        {
+          "name": "s",
+          "type": "string|number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number|nil",
+      "doc": "Whole string as a decimal number with optional exponent; nil otherwise."
+    },
+    {
+      "name": "toNumberOr",
+      "signature": "toNumberOr(value, fallback)",
+      "provider": "core",
+      "capability": null,
+      "category": "Types & Coercion",
+      "params": [
+        {
+          "name": "value",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "fallback",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "any",
+      "doc": "number(value), or fallback when that is nil."
+    },
+    {
+      "name": "clock",
+      "signature": "clock()",
+      "provider": "core",
+      "capability": null,
+      "category": "JSON & Time",
+      "params": [],
+      "returns": "number",
+      "doc": "Milliseconds since the Unix epoch."
+    },
+    {
+      "name": "dateFormat",
+      "signature": "dateFormat(ms, pattern?)",
+      "provider": "core",
+      "capability": null,
+      "category": "JSON & Time",
+      "params": [
+        {
+          "name": "ms",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "pattern",
+          "type": "string",
+          "optional": true,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Formats epoch milliseconds in UTC (default YYYY-MM-DDTHH:mm:ss.SSSZ)."
+    },
+    {
+      "name": "dateParse",
+      "signature": "dateParse(s)",
+      "provider": "core",
+      "capability": null,
+      "category": "JSON & Time",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number|nil",
+      "doc": "Parses an ISO-8601 UTC/offset date string into epoch milliseconds, or nil."
+    },
+    {
+      "name": "random",
+      "signature": "random()",
+      "provider": "core",
+      "capability": null,
+      "category": "Random",
+      "params": [],
+      "returns": "number",
+      "doc": "Pseudo-random number in [0, 1)."
+    },
+    {
+      "name": "randomInt",
+      "signature": "randomInt(a, b)",
+      "provider": "core",
+      "capability": null,
+      "category": "Random",
+      "params": [
+        {
+          "name": "a",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "b",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Pseudo-random integer in [min(a, b), max(a, b)], bounds truncated toward zero."
+    },
+    {
+      "name": "randomSeed",
+      "signature": "randomSeed(seed)",
+      "provider": "core",
+      "capability": null,
+      "category": "Random",
+      "params": [
+        {
+          "name": "seed",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "nil",
+      "doc": "Seeds random and randomInt so a run is repeatable on the same runtime."
+    },
+    {
+      "name": "arrayLen",
+      "signature": "arrayLen(a)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Number of elements."
+    },
+    {
+      "name": "arrayPush",
+      "signature": "arrayPush(a, ...values)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "values",
+          "type": "any",
+          "optional": false,
+          "variadic": true
+        }
+      ],
+      "returns": "array",
+      "doc": "New array with values appended."
+    },
+    {
+      "name": "arrayPop",
+      "signature": "arrayPop(a)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "any",
+      "doc": "Last element, or nil when empty. Does not change a."
+    },
+    {
+      "name": "arraySlice",
+      "signature": "arraySlice(a, start, end)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "start",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "end",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "array",
+      "doc": "Elements from start up to end (exclusive); indices truncated and clamped; start > end gives []."
+    },
+    {
+      "name": "arrayConcat",
+      "signature": "arrayConcat(a, ...rest)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "rest",
+          "type": "array",
+          "optional": false,
+          "variadic": true
+        }
+      ],
+      "returns": "array",
+      "doc": "New array joining all arguments."
+    },
+    {
+      "name": "arrayIndexOf",
+      "signature": "arrayIndexOf(a, value)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "value",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "number",
+      "doc": "Index of the first element == value, or -1."
+    },
+    {
+      "name": "arrayJoin",
+      "signature": "arrayJoin(a, sep?)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "sep",
+          "type": "string",
+          "optional": true,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Joins printed elements using sep (default \",\")."
+    },
+    {
+      "name": "arrayIncludes",
+      "signature": "arrayIncludes(a, value)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "value",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "boolean",
+      "doc": "Whether any element == value."
+    },
+    {
+      "name": "arrayMap",
+      "signature": "arrayMap(a, fn)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "fn",
+          "type": "function",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "array",
+      "doc": "New array containing fn(el) for each element."
+    },
+    {
+      "name": "arrayFilter",
+      "signature": "arrayFilter(a, fn)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "fn",
+          "type": "function",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "array",
+      "doc": "New array of elements for which fn(el) is truthy."
+    },
+    {
+      "name": "arrayReduce",
+      "signature": "arrayReduce(a, fn, initial)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "fn",
+          "type": "function",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "initial",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "any",
+      "doc": "Reduces elements left-to-right starting at initial via fn(acc, el)."
+    },
+    {
+      "name": "arrayFind",
+      "signature": "arrayFind(a, fn)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "fn",
+          "type": "function",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "any",
+      "doc": "First element for which fn(el) is truthy, or nil."
+    },
+    {
+      "name": "arraySort",
+      "signature": "arraySort(a, cmp?)",
+      "provider": "core",
+      "capability": null,
+      "category": "Arrays",
+      "params": [
+        {
+          "name": "a",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "cmp",
+          "type": "function",
+          "optional": true,
+          "variadic": false
+        }
+      ],
+      "returns": "array",
+      "doc": "New stably sorted array (numeric/code-point order by default, or cmp(a, b) returning negative/zero/positive)."
+    },
+    {
+      "name": "objKeys",
+      "signature": "objKeys(o)",
+      "provider": "core",
+      "capability": null,
+      "category": "Objects",
+      "params": [
+        {
+          "name": "o",
+          "type": "object",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "array",
+      "doc": "Keys in sorted order."
+    },
+    {
+      "name": "objValues",
+      "signature": "objValues(o)",
+      "provider": "core",
+      "capability": null,
+      "category": "Objects",
+      "params": [
+        {
+          "name": "o",
+          "type": "object",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "array",
+      "doc": "Values in sorted key order."
+    },
+    {
+      "name": "objHas",
+      "signature": "objHas(o, key)",
+      "provider": "core",
+      "capability": null,
+      "category": "Objects",
+      "params": [
+        {
+          "name": "o",
+          "type": "object",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "key",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "boolean",
+      "doc": "Whether string(key) is a key of o."
+    },
+    {
+      "name": "objGet",
+      "signature": "objGet(o, key)",
+      "provider": "core",
+      "capability": null,
+      "category": "Objects",
+      "params": [
+        {
+          "name": "o",
+          "type": "object",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "key",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "any",
+      "doc": "Value at string(key), or nil."
+    },
+    {
+      "name": "objSet",
+      "signature": "objSet(o, key, value)",
+      "provider": "core",
+      "capability": null,
+      "category": "Objects",
+      "params": [
+        {
+          "name": "o",
+          "type": "object",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "key",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "value",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "object",
+      "doc": "New object with string(key) set to value."
+    },
+    {
+      "name": "objDelete",
+      "signature": "objDelete(o, key)",
+      "provider": "core",
+      "capability": null,
+      "category": "Objects",
+      "params": [
+        {
+          "name": "o",
+          "type": "object",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "key",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "object",
+      "doc": "New object without string(key)."
+    },
+    {
+      "name": "objEntries",
+      "signature": "objEntries(o)",
+      "provider": "core",
+      "capability": null,
+      "category": "Objects",
+      "params": [
+        {
+          "name": "o",
+          "type": "object",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "array",
+      "doc": "Array of [key, value] pairs in sorted key order."
+    },
+    {
+      "name": "objMerge",
+      "signature": "objMerge(a, ...rest)",
+      "provider": "core",
+      "capability": null,
+      "category": "Objects",
+      "params": [
+        {
+          "name": "a",
+          "type": "object",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "rest",
+          "type": "object",
+          "optional": false,
+          "variadic": true
+        }
+      ],
+      "returns": "object",
+      "doc": "New object merging keys left-to-right; later values overwrite earlier ones."
+    },
+    {
+      "name": "jsonParse",
+      "signature": "jsonParse(s)",
+      "provider": "core",
+      "capability": null,
+      "category": "JSON & Time",
+      "params": [
+        {
+          "name": "s",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "any",
+      "doc": "Parses JSON text into PulsarScript values (null maps to nil; max depth 64)."
+    },
+    {
+      "name": "jsonStringify",
+      "signature": "jsonStringify(value)",
+      "provider": "core",
+      "capability": null,
+      "category": "JSON & Time",
+      "params": [
+        {
+          "name": "value",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "string",
+      "doc": "Formats a value as JSON with sorted keys (max depth 64; rejects non-finite numbers and functions)."
+    },
+    {
+      "name": "registerHandler",
+      "signature": "registerHandler(name, handler)",
+      "provider": "core",
+      "capability": null,
+      "category": "Events & Runtime",
+      "params": [
+        {
+          "name": "name",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "handler",
+          "type": "string|function",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "nil",
+      "doc": "Exposes a top-level function by name or function/closure value to the host under name."
+    },
+    {
+      "name": "on",
+      "signature": "on(event, handler)",
+      "provider": "core",
+      "capability": null,
+      "category": "Events & Runtime",
+      "params": [
+        {
+          "name": "event",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "handler",
+          "type": "function",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "nil",
+      "doc": "Registers a function listener for named host/script events."
+    },
+    {
+      "name": "emit",
+      "signature": "emit(name, payload?)",
+      "provider": "core",
+      "capability": null,
+      "category": "Events & Runtime",
+      "params": [
+        {
+          "name": "name",
+          "type": "string",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "payload",
+          "type": "any",
+          "optional": true,
+          "variadic": false
+        }
+      ],
+      "returns": "nil",
+      "doc": "Emits an event {name, payload} to the host or event queue."
+    },
+    {
+      "name": "sleep",
+      "signature": "sleep(ms)",
+      "provider": "core",
+      "capability": null,
+      "category": "Events & Runtime",
+      "params": [
+        {
+          "name": "ms",
+          "type": "number",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "nil",
+      "doc": "Suspends execution for at least ms milliseconds."
+    },
+    {
+      "name": "yield",
+      "signature": "yield()",
+      "provider": "core",
+      "capability": null,
+      "category": "Events & Runtime",
+      "params": [],
+      "returns": "nil",
+      "doc": "Yields control back to the host scheduler."
+    },
+    {
+      "name": "callApply",
+      "signature": "callApply(fn, args)",
+      "provider": "core",
+      "capability": null,
+      "category": "Events & Runtime",
+      "params": [
+        {
+          "name": "fn",
+          "type": "function",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "args",
+          "type": "array",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "any",
+      "doc": "Calls fn with elements of args as positional arguments."
+    },
+    {
+      "name": "applyDecorator",
+      "signature": "applyDecorator(decorator, target, ctx)",
+      "provider": "core",
+      "capability": null,
+      "category": "Events & Runtime",
+      "params": [
+        {
+          "name": "decorator",
+          "type": "function",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "target",
+          "type": "function",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "ctx",
+          "type": "object",
+          "optional": false,
+          "variadic": false
+        }
+      ],
+      "returns": "function",
+      "doc": "Invokes decorator(target) or decorator(target, ctx); returns target if result is nil."
+    },
+    {
+      "name": "assert",
+      "signature": "assert(condition, message?)",
+      "provider": "core",
+      "capability": null,
+      "category": "Events & Runtime",
+      "params": [
+        {
+          "name": "condition",
+          "type": "any",
+          "optional": false,
+          "variadic": false
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "optional": true,
+          "variadic": false
+        }
+      ],
+      "returns": "any",
+      "doc": "Returns condition if truthy, or raises a catchable runtime error."
+    }
+  ],
+  "decoratorModule": "pulsar:decorators",
+  "decoratorExports": [
+    {
+      "name": "isDecoratorContext",
+      "kind": "function",
+      "params": [
+        "v"
+      ],
+      "signature": "isDecoratorContext(v: any): boolean",
+      "doc": "Returns true when v is a PulsarScript decorator context object."
+    },
+    {
+      "name": "createDecorator",
+      "kind": "function",
+      "params": [
+        "builder"
+      ],
+      "signature": "createDecorator(builder: (...args) => (fn, ctx) => fn): function",
+      "doc": "Wraps a builder function so the resulting decorator works both bare (`@dec`) and with arguments (`@dec(...args)`)."
+    },
+    {
+      "name": "compose",
+      "kind": "function",
+      "params": [
+        "...decorators"
+      ],
+      "signature": "compose(...decorators: function[]): (fn, ctx) => function",
+      "doc": "Composes multiple decorators right-to-left (bottom-to-top) into a single decorator."
+    },
+    {
+      "name": "handler",
+      "kind": "const",
+      "signature": "@handler / @handler(name?: string)",
+      "doc": "Registers the decorated function as a host RPC/service handler via `registerHandler`."
+    },
+    {
+      "name": "onEvent",
+      "kind": "function",
+      "params": [
+        "eventName"
+      ],
+      "signature": "onEvent(eventName: string): (fn, ctx) => function",
+      "doc": "Registers the decorated function as a listener for `eventName` via `on`."
+    },
+    {
+      "name": "deprecated",
+      "kind": "const",
+      "signature": "@deprecated / @deprecated(message?: string)",
+      "doc": "Marks a function as deprecated (pass-through at runtime)."
+    },
+    {
+      "name": "memoize",
+      "kind": "const",
+      "signature": "@memoize / @memoize(maxSize?: number)",
+      "doc": "Caches return values keyed by serialized arguments, with optional FIFO `maxSize` eviction."
+    },
+    {
+      "name": "once",
+      "kind": "const",
+      "signature": "@once",
+      "doc": "Evaluates the decorated function at most once and caches its first successful return value."
+    },
+    {
+      "name": "retry",
+      "kind": "const",
+      "signature": "@retry / @retry(attempts?: number, delayMs?: number)",
+      "doc": "Retries failed calls up to `attempts` (default 3) with optional `delayMs` sleep between retries."
+    },
+    {
+      "name": "log",
+      "kind": "const",
+      "signature": "@log / @log(label?: string)",
+      "doc": "Prints arguments before calling and the return value after calling the decorated function."
+    },
+    {
+      "name": "timed",
+      "kind": "const",
+      "signature": "@timed / @timed(label?: string)",
+      "doc": "Prints the execution duration in milliseconds using `clock()`."
+    },
+    {
+      "name": "validate",
+      "kind": "function",
+      "params": [
+        "predicate",
+        "...rest"
+      ],
+      "signature": "validate(predicate: function, message?: string): (fn, ctx) => function",
+      "doc": "Asserts `predicate(...args)` is truthy before invoking the decorated function."
+    },
+    {
+      "name": "catchDefault",
+      "kind": "function",
+      "params": [
+        "...rest"
+      ],
+      "signature": "catchDefault(fallback?: any): (fn, ctx) => function",
+      "doc": "Catches runtime errors thrown by the decorated function and returns `fallback` (default `nil`)."
+    }
+  ]
+}

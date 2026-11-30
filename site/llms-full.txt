@@ -1,0 +1,3006 @@
+# PulsarScript v1.3.0 — Complete Documentation Bundle
+
+```json
+{
+  "name": "pulsarscript",
+  "languageVersion": "1.3.0",
+  "specVersion": "1.0",
+  "bytecodeFormat": "pulsarscript-bytecode",
+  "bytecodeVersion": 4,
+  "supportedBytecodeVersions": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "opcodeCount": 53,
+  "manifestSchemaId": "https://pulsaros.dev/schemas/app_manifest.schema.json",
+  "manifestSchemaVersion": "1.0",
+  "sdkProtocolVersion": "1.0.0",
+  "totalFunctions": 100,
+  "coreFunctions": 80,
+  "hostFunctions": 20,
+  "capabilities": [
+    "kv",
+    "fs.read",
+    "fs.write",
+    "events",
+    "window",
+    "ipc"
+  ],
+  "manifestScopes": [
+    "fs.read",
+    "fs.write",
+    "fs.user",
+    "kv",
+    "events",
+    "window",
+    "ipc"
+  ],
+  "conformanceCount": 312,
+  "repository": "https://github.com/PulsarDynamics/pulsarscript",
+  "goModule": "github.com/PulsarDynamics/pulsarscript/vm"
+}
+```
+
+---
+
+# AI Coding Agent Guide for PulsarScript
+
+This guide helps AI coding agents generate valid, idiomatic, sandbox-safe **PulsarScript v1.3** (`SPEC v1.0`, **Bytecode v4**) applications on the first attempt.
+
+- **Machine-readable index**: `/llms.txt` and `/llms-full.txt`
+- **Version contract**: `/schemas/version-metadata.json`
+- **Full API registry (100 functions)**: `/schemas/hostapi.json` & `/schemas/stdlib.json`
+- **AppManifest JSON Schema**: `/schemas/app-manifest.schema.json`
+- **Runtime budgets & limits**: `/schemas/runtime-limits.json`
+- **Error reference**: `./errors.md` (`/docs/errors`)
+
+---
+
+## 1. Three-Layer Mental Model
+
+1. **Language (`SPEC.md`)**: JavaScript-inspired syntax with strict value semantics (`D15`), `nil` (no `null`/`undefined`), explicit falsiness (`nil` and `false` only), first-class closures, `@decorator` annotations, and `import`/`export` modules.
+2. **Compiler & Tooling**: `Linker.ts` → `Parser.ts` → `SemanticAnalyzer.ts` → `BytecodeCompiler.ts` emits portable Bytecode v4 JSON. `bun run fmt`, `bun run lint`, and `bun run compile -- -g -s` validate syntax, arity, and `AppManifest.json` capabilities before runtime.
+3. **Go VM Runtime (`vm/`)**: Loads Bytecode v0–v4, verifies every opcode and `HOST_CALL` via `VerifyModule`, backs collections with Copy-on-Write handles, and executes inside capability-gated host bridges with uncatchable CPU, time, and memory budgets.
+
+---
+
+## 2. Critical JavaScript → PulsarScript Differences
+
+Most AI-generated PulsarScript bugs come from assuming JavaScript semantics. Check every generated file against these rules:
+
+### Rule 1: Only `nil` and `false` are falsy (`0` and `""` are TRUTHY!)
+
+Invalid (JS habit — infinite loop or wrong branch in PulsarScript):
+
+```text
+var items = [];
+if (!len(items)) {       // WRONG: !0 is false because 0 is truthy!
+  print("empty");
+}
+var s = "";
+if (s) {                 // WRONG: "" is truthy!
+  print("non-empty");
+}
+```
+
+Valid:
+
+```puls
+var items = [];
+if (len(items) == 0) {
+  print("empty");
+}
+
+var s = "";
+if (s != "") {
+  print("non-empty");
+} else {
+  print("blank string");
+}
+```
+
+### Rule 2: Use `nil`, never `null` or `undefined`
+
+`null` and `undefined` are undeclared variables in PulsarScript. Uninitialized `var x;`, missing object properties (`obj.missing`), and functions without `return` evaluate to `nil`.
+
+```puls
+var cfg = { port: 8080 };
+var host = cfg.host != nil ? cfg.host : "localhost";
+print(`${host}:${cfg.port}`);
+```
+
+### Rule 3: Excluded JS/C-family Syntax
+
+Do **NOT** emit:
+- `let` (use `var` or `const`)
+- `++` or `--` (use `i += 1` or `i = i + 1`)
+- `switch` or `do...while` (use `if / else if / else`, `?:`, `while`, `for`, or `for...of`)
+- Arrow functions `(x) => x + 1` (use `function(x) { return x + 1; }`)
+- `class`, `new`, `this`, `async`/`await`, `throw`, regex `/abc/`, or single-quoted strings `'abc'`
+- Trailing rest/spread in array/object literals (`[...a]` is invalid; use `arrayConcat(a, b)` or `objMerge(a, b)`)
+- Dynamic `import()` or `eval()`
+
+Valid equivalents:
+
+```puls
+const nums = [1, 2, 3, 4];
+var doubled = arrayMap(nums, function(n) {
+  return n * 2;
+});
+var sum = 0;
+for (var i = 0; i < len(doubled); i += 1) {
+  sum += doubled[i];
+}
+print(sum);
+```
+
+### Rule 4: No Methods on Values — Use Free Core Functions
+
+Values have **no methods** (`arr.length`, `arr.map()`, `str.trim()`, `JSON.stringify()` do not exist). Use the free functions in `vm/hostapi.json`:
+
+| JS Habit (Invalid) | PulsarScript Equivalent (Valid) |
+| --- | --- |
+| `arr.length`, `str.length` | `len(arr)`, `arrayLen(arr)`, `len(str)` |
+| `arr.push(x)` | `arr = arrayPush(arr, x);` or `arr[len(arr)] = x;` |
+| `arr.map(fn)` / `.filter(fn)` / `.reduce(fn, init)` | `arrayMap(arr, fn)` / `arrayFilter(arr, fn)` / `arrayReduce(arr, fn, init)` |
+| `str.trim()` / `.toUpperCase()` / `.split(",")` | `trim(str)` / `toUpper(str)` / `split(str, ",")` |
+| `Object.keys(o)` / `JSON.stringify(v)` | `objKeys(o)` / `jsonStringify(v)` |
+
+### Rule 5: Built-ins & Host Functions Are Not First-Class Values
+
+You cannot pass a built-in name like `string` or `trim` directly as a callback value. Wrap it in a `function(...)`:
+
+Invalid:
+
+```text
+var labels = arrayMap([1, 2, 3], string);
+```
+
+Valid:
+
+```puls
+var labels = arrayMap([1, 2, 3], function(n) {
+  return string(n);
+});
+print(labels);
+```
+
+### Rule 6: D15 Value Semantics (Assign Updates Back to the Root Variable)
+
+Arrays and objects behave as immutable value snapshots logically (backed by CoW in the Go VM):
+- `arrayPush`, `arraySlice`, `objSet`, `objDelete`, `objMerge` return **new values** and leave existing bindings untouched.
+- Index/property assignment (`o.count += 1`, `a[len(a)] = item`) is a **statement** (never nested inside an expression) and its root must be a variable (`var`, not `const`, and not a function call like `getObj().x = 1`).
+
+```puls
+var state = { items: ["a"], count: 1 };
+var snapshot = state;
+
+state.items[len(state.items)] = "b";
+state.count += 1;
+
+print(jsonStringify(snapshot)); // {"count":1,"items":["a"]}
+print(jsonStringify(state));    // {"count":2,"items":["a","b"]}
+```
+
+### Rule 7: `&&` and `||` Return Booleans, Not Operands
+
+`a || b` evaluates to `true` or `false` — **never** `a` or `b`. Use `!= nil ? ... : ...` for defaults:
+
+```puls
+function getOrDefault(val, fallback) {
+  return val != nil ? val : fallback;
+}
+
+print(getOrDefault(nil, "default"));
+print(getOrDefault(0, 42)); // 0 (because 0 != nil)
+```
+
+### Rule 8: Equality (`==`) & Arithmetic
+
+- `==` compares type and value **with no coercion** (`1 == "1"` is `false`, `nil == false` is `false`).
+- Arrays and objects compare by **deep recursive contents**: `[1, [2]] == [1, [2]]` is `true`, `{a: 1, b: 2} == {b: 2, a: 1}` is `true`.
+- Arithmetic (`+`, `-`, `*`, `/`, `%`) requires numbers (except `+` with a string, which converts the other operand via `string()`). Division or modulo by zero raises a catchable runtime error.
+
+---
+
+## 3. Modules, Decorators & Rest Parameters
+
+- **Build-time relative imports**: Top-level only (`import { a, b as c } from "./util.puls";`, `export function ...`, `export const ...`). No circular imports; imported bindings are immutable.
+- **Built-in decorators** (no import needed): `@handler` / `@handler("rpcName")`, `@on("eventName")`, `@deprecated("note")`.
+- **Standard decorator library (`"pulsar:decorators"`)**: `createDecorator`, `compose`, `memoize`, `once`, `retry`, `log`, `timed`, `validate`, `catchDefault`, `handler`, `onEvent`, `deprecated`, `isDecoratorContext`.
+- **Rest parameters**: Only at the trailing parameter position (`function sum(...nums)`), invoked dynamically with `callApply(fn, argsArray)`.
+
+```puls
+import { memoize, compose, createDecorator } from "pulsar:decorators";
+
+const withPrefix = createDecorator(function(prefix) {
+  return function(fn, ctx) {
+    return function(...args) {
+      return `${prefix}:${ctx.name}=` + string(callApply(fn, args));
+    };
+  };
+});
+
+@memoize(32)
+function fib(n) {
+  return n <= 2 ? 1 : fib(n - 1) + fib(n - 2);
+}
+
+@handler("math.fib")
+@compose(withPrefix("v1"))
+function handleFib(n) {
+  return fib(n);
+}
+
+print(handleFib(8));
+```
+
+---
+
+## 4. AppManifest & Capability-Safe Host Patterns
+
+1. **Declare only needed capabilities** in `AppManifest.json` (`permissions.scopes`: `fs.read`, `fs.write`, `fs.user`, `kv`, `events`, `window`, `ipc`).
+2. **Match `script.handlers` to `registerHandler` / `@handler`**: Every RPC or service handler declared in `AppManifest.json` must be registered at top level.
+3. **Design for `RPCVMConfig()` budgets** (250,000 steps, 1,500 ms wall time, 16 MiB live heap, 1 MiB max string, 100k collection elements):
+   - Use cursor pagination (`cursor`, `pageSize`) for batch filesystem operations rather than unbounded loops.
+   - Prefer indexed appends (`arr[len(arr)] = item`) and key assignments (`obj[k] = v`) inside loops to leverage CoW O(1) updates.
+   - Check `fsExists(path)` / `nil` returns cleanly and guard denominators before division.
+
+---
+
+## 5. Agent Verification Loop
+
+Before delivering generated PulsarScript code, run these exact CLI checks:
+
+```bash
+# 1. Format source files canonically
+bun run fmt path/to/app/scripts/*.puls
+
+# 2. Lint for unused vars, shadowing, arity, and AppManifest.json capability scopes
+bun run lint path/to/app/scripts/main.puls
+
+# 3. Compile with source maps and debug local names
+bun run compile -- -g -s path/to/app/scripts/main.puls path/to/app/scripts/main.json
+
+# 4. Inspect registered handlers and run inside Go VM budgets
+cd vm && go run ./cmd/vmrun -inspect ../path/to/app/scripts/main.json
+cd vm && go run ./cmd/vmrun -cap fs.read ../path/to/app/scripts/main.json
+```
+
+---
+
+# Build Your First PulsarOS App: Disk Peek
+
+This guide walks you from zero to a tested, formatted, linted, and debugged PulsarOS app using **PulsarScript v1.3** (`SPEC.md` v1.0, Bytecode v4).
+
+By the end, you will have **Disk Peek** (`com.example.disk-peek`): a multi-module app with an RPC handler `largestFiles(dir)` that lists a directory via `fsList`, filters out subfolders, sorts files descending by byte size, keeps the top three, and formats a multi-line summary with native `\n` string escapes.
+
+---
+
+## 1. Project Layout
+
+Create a directory `disk-peek/` with the following structure:
+
+```text
+disk-peek/
+├── AppManifest.json
+├── scripts/
+│   ├── format.puls
+│   └── main.puls
+└── ui/
+    └── index.html
+```
+
+---
+
+## 2. Declare the Manifest (`AppManifest.json`)
+
+Every PulsarOS app starts with `AppManifest.json` validated against `contracts/app_manifest.schema.json`. Declare the `"largestFiles"` RPC handler under `script.handlers` and request only the minimum capability scope (`"fs.read"`):
+
+```json
+{
+  "id": "com.example.disk-peek",
+  "name": "Disk Peek",
+  "version": "1.0.0",
+  "description": "List a folder and return the 3 largest files.",
+  "author": "PulsarOS Developer",
+  "sdkVersion": "1.0.0",
+  "ui": {
+    "entry": "ui/index.html",
+    "window": {
+      "width": 720,
+      "height": 480,
+      "minWidth": 420,
+      "minHeight": 300,
+      "resizable": true
+    }
+  },
+  "script": {
+    "bundle": "scripts/main.json",
+    "source": "scripts/main.puls",
+    "handlers": [
+      {
+        "name": "largestFiles",
+        "mode": "rpc",
+        "description": "Return up to three largest files in a folder"
+      }
+    ]
+  },
+  "permissions": {
+    "scopes": ["fs.read"]
+  }
+}
+```
+
+> [!TIP]
+> If your script ever calls a `fs.write`, `kv`, `events`, `window`, or `ipc` function without listing its scope in `permissions.scopes`, the PulsarScript linter catches it at build time before the VM raises a runtime permission error.
+
+---
+
+## 3. Write a Helper Module (`scripts/format.puls`)
+
+PulsarScript supports standard backslash escapes inside string literals (`\n`, `\t`, `\r`, `\\`, `\"`, `\'`, `\u{...}`) natively—no workaround helpers are needed to produce newlines.
+
+```puls
+// scripts/format.puls
+
+export function formatBytes(bytes) {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  var kib = round((bytes / 1024) * 10) / 10;
+  return `${kib} KiB`;
+}
+
+export function formatSummary(dir, items) {
+  if (len(items) == 0) {
+    return `No files found in ${dir}`;
+  }
+  var lines = arrayMap(items, function(item) {
+    return `- ${item.name} (${formatBytes(item.size)})`;
+  });
+  return `Top files in ${dir}:\n${arrayJoin(lines, "\n")}`;
+}
+```
+
+---
+
+## 4. Write the App Script (`scripts/main.puls`)
+
+Import `formatSummary` using a relative `./` module specifier, filter directory entries (`!entry.dir`), sort descending with `arraySort(files, cmp)`, slice the top 3 with `arraySlice`, and register the RPC handler:
+
+```puls
+// scripts/main.puls
+import { formatSummary } from "./format.puls";
+
+export function findLargestFiles(dir) {
+  var entries = fsList(dir);
+  var files = arrayFilter(entries, function(entry) {
+    return !entry.dir;
+  });
+  var sorted = arraySort(files, function(a, b) {
+    return b.size - a.size;
+  });
+  var count = min(3, len(sorted));
+  var top = arraySlice(sorted, 0, count);
+  return {
+    dir: dir,
+    count: len(top),
+    files: top,
+    summary: formatSummary(dir, top)
+  };
+}
+
+registerHandler("largestFiles", function(dir) {
+  return findLargestFiles(dir);
+});
+```
+
+---
+
+## 5. Wire the UI (`ui/index.html`)
+
+In your app window, invoke the registered RPC handler through the PulsarOS App SDK (`Pulsar.script.call`):
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Disk Peek</title>
+</head>
+<body>
+  <main>
+    <h1>Disk Peek</h1>
+    <label for="dirInput">Folder</label>
+    <input id="dirInput" value="/docs">
+    <button id="scanBtn" type="button">Find Largest Files</button>
+    <pre id="summaryOut">Ready.</pre>
+  </main>
+  <script>
+    document.getElementById("scanBtn").addEventListener("click", async function () {
+      var dir = document.getElementById("dirInput").value || "/docs";
+      var result = await window.Pulsar.script.call("largestFiles", [dir]);
+      document.getElementById("summaryOut").textContent = result.summary;
+    });
+  </script>
+</body>
+</html>
+```
+
+---
+
+## 6. Format, Lint, and Compile
+
+Run the PulsarScript developer tools from your repo root before testing on the VM:
+
+1. **Format** both script files consistently in one canonical style:
+
+   ```bash
+   bun run fmt disk-peek/scripts/format.puls disk-peek/scripts/main.puls
+   ```
+
+   Pass `--check` in CI to verify formatting without modifying files.
+
+2. **Lint** against `AppManifest.json` to catch unused variables, shadowing, unknown host APIs, and missing capability scopes:
+
+   ```bash
+   bun run lint disk-peek/scripts/main.puls
+   ```
+
+3. **Compile** to Bytecode v4 JSON (`-g` emits local variable names into debug metadata so step debuggers can label stack frames cleanly):
+
+   ```bash
+   bun run compile -- -g -s disk-peek/scripts/main.puls disk-peek/scripts/main.json
+   ```
+
+4. **Inspect** the compiled bytecode and registered handlers with `vmrun`:
+
+   ```bash
+   cd vm && go run ./cmd/vmrun -inspect ../disk-peek/scripts/main.json
+   ```
+
+---
+
+## 7. Test & Debug Interactively
+
+### Option A: Browser Script Studio (Go VM on WebAssembly)
+
+1. Open the interactive **Script Studio** (`bun run site` -> `#playground`), enable **`fs.read`** in Sandbox Capabilities, paste `formatBytes`, `formatSummary`, and `findLargestFiles`, and call `print findLargestFiles("/docs").summary;`.
+2. Notice the **Engine: Go VM · WebAssembly** and **In-Memory Mock Host** badges. The mock filesystem seeds `/docs/notes.md`, `/docs/spec.md`, and `/docs/todo.txt`, so `fsList("/docs")` works out of the box without a backend server.
+3. Click in the gutter or set a breakpoint line (for example the `var sorted = ...` line), then click **Debug**.
+4. Use **Step Over**, **Step In**, and **Step Out** to follow execution into `formatSummary` while inspecting **Locals**, **Globals**, and **Call Stack**. While stopped at a breakpoint, the wall-time budget badge shows **Paused** so thinking time never eats your millisecond quota.
+
+### Option B: CLI Debugger (`vmrun -debug`)
+
+For local terminal debugging on compiled `.json` modules:
+
+```bash
+cd vm && go run ./cmd/vmrun -debug -cap fs.read ../disk-peek/scripts/main.json
+```
+
+Inside the `-debug` prompt, use `break <line>`, `continue`, `next` (step over), `step` (step in), `out` (step out), `locals`, `globals`, `stack`, and `quit`.
+
+---
+
+# Decorators in PulsarScript
+
+PulsarScript supports Python/TypeScript-style **function decorators** (`@decorator`) starting in **PulsarScript v1.3** (Bytecode v4).
+
+Decorators let you annotate, register, or wrap `function` declarations cleanly—using built-in host decorators (`@handler`, `@on`, `@deprecated`), the standard library module `"pulsar:decorators"`, or your own reusable `.puls` decorator libraries.
+
+---
+
+## 1. Syntax & Evaluation Order
+
+Place one or more `@expression` decorators immediately above a `function` declaration (top-level or nested):
+
+```puls
+function logCalls(fn, ctx) {
+  return function(...args) {
+    print("calling " + ctx.name);
+    return callApply(fn, args);
+  };
+}
+
+@logCalls
+function add(a, b) {
+  return a + b;
+}
+
+print(add(2, 3));
+```
+
+### Key Rules
+
+- **Expressions allowed:** Any callee works after `@`—an identifier (`@memoize`), call expression (`@retry(3)`), member access, or property call (`@decs.withTag("rpc")`).
+- **Evaluation vs. application order:** Decorator expressions are evaluated **top-to-bottom**, then applied **bottom-to-top** (nearest the `function` first):
+  - `@outer` on top of `@inner` acts like `outer(inner(fn))`.
+- **Exported functions:** Put decorators *before* `export`:
+
+```text
+@handler("greet")
+export function greet(name) {
+  return "Hello, " + name;
+}
+```
+
+- **Return value contract:** A decorator returns either a replacement `function` or `nil` (leaving `fn` unchanged for side-effect/metadata decorators like `@handler`). Returning any other non-`nil` value raises a runtime error.
+- **Rest parameters & `callApply`:** Wrappers commonly accept `...args` and forward them via `callApply(fn, args)`:
+  - Rest parameters must be the **last** parameter in the parameter list (`function(head, ...tail)`).
+  - Inside a variadic function, the rest parameter is bound to a PulsarScript `array`.
+
+---
+
+## 2. Built-in Core Decorators (No Import Needed)
+
+Three decorators are built into PulsarScript globally and work without an `import`:
+
+| Decorator | Forms | Behavior |
+|---|---|---|
+| `@handler` | `@handler` or `@handler("name")` | Registers the function as a host RPC handler via `registerHandler`. Defaults to the function's own name when omitted. |
+| `@on` | `@on("eventName")` | Subscribes the function to a host/app event via `on(eventName, fn)`. Requires 1 string argument. |
+| `@deprecated` | `@deprecated` or `@deprecated("reason")` | Marks a function as deprecated without changing runtime behavior. |
+
+```puls
+@handler
+function status() {
+  return "ok";
+}
+
+@handler("health.ping")
+function ping(msg) {
+  return "pong: " + msg;
+}
+
+@on("tick")
+function onTick(payload) {
+  print("tick: " + string(payload));
+}
+
+@deprecated("Use status() instead")
+function oldStatus() {
+  return "legacy";
+}
+
+print(status());
+print(ping("ready"));
+```
+
+> Built-in `@handler`, `@on`, and `@deprecated` do not require shadowing protection, though if you declare a local variable with the same name (`var handler = ...`), lexical resolution uses your local binding as expected.
+
+---
+
+## 3. Standard Library: `"pulsar:decorators"`
+
+Import production-ready decorators and authoring helpers from the virtual `"pulsar:decorators"` module—available natively in the CLI linker, Go VM, and browser Script Studio without external files:
+
+```puls
+import { memoize, once, retry, validate, catchDefault, compose } from "pulsar:decorators";
+
+function isPositive(n) {
+  return typeOf(n) == "number" && n > 0;
+}
+
+@validate(isPositive, "n must be positive")
+@memoize(32)
+function fib(n) {
+  if (n <= 2) {
+    return 1;
+  }
+  return fib(n - 1) + fib(n - 2);
+}
+
+var attempts = 0;
+
+@retry(3)
+function flakyRead() {
+  attempts += 1;
+  if (attempts < 3) {
+    assert(false, "temporary error");
+  }
+  return "loaded on attempt " + string(attempts);
+}
+
+@catchDefault("fallback")
+function mightFail(flag) {
+  assert(flag, "boom");
+  return "ok";
+}
+
+print("fib(10) = " + string(fib(10)));
+print(flakyRead());
+print(mightFail(false));
+```
+
+`"pulsar:decorators"` exports:
+
+- **Lifecycle & Host Registration:** `handler`, `onEvent`, `deprecated`
+- **Caching & Control:** `memoize`, `once`, `retry`, `catchDefault`
+- **Diagnostics & Guards:** `log`, `timed`, `validate`
+- **Authoring Helpers:** `createDecorator`, `compose`, `isDecoratorContext`
+
+---
+
+## 4. Writing Custom Decorators
+
+Because PulsarScript decorators are ordinary functions, you can write your own with zero boilerplate.
+
+### 1-Argument Decorator `(fn)`
+
+When a decorator function accepts **1 parameter**, PulsarScript passes only `fn`:
+
+```puls
+function doubleResult(fn) {
+  return function(...args) {
+    return callApply(fn, args) * 2;
+  };
+}
+
+@doubleResult
+function baseScore(a, b) {
+  return a + b;
+}
+
+print(baseScore(3, 4));
+```
+
+### 2-Argument Context-Aware Decorator `(fn, ctx)`
+
+When a decorator accepts **2 parameters** (or uses rest parameters like `...args` via `createDecorator`), PulsarScript passes `(fn, ctx)` where `ctx` describes the decorated declaration:
+
+| Context Field | Type | Description |
+|---|---|---|
+| `ctx.name` | `string` | Original declared function name (preserved even after module linking). |
+| `ctx.kind` | `string` | Always `"function"`. |
+| `ctx.arity` | `number` | Number of fixed (non-rest) parameters. |
+| `ctx.params` | `array` | Array of fixed parameter names (`["a", "b"]`). |
+| `ctx.restParam` | `string \| nil` | Name of the `...rest` parameter, or `nil` if not variadic. |
+| `ctx.variadic` | `boolean` | `true` when the function declares a `...rest` parameter. |
+| `ctx.__pulsarDecoratorContext` | `boolean` | Always `true`; checked by `isDecoratorContext(v)`. |
+
+### Dual Bare & Configured Decorators (`createDecorator`)
+
+Use `createDecorator(builder)` from `"pulsar:decorators"` so callers can write either `@withTag` (using defaults) or `@withTag("rpc")` (with custom options):
+
+```puls
+import { createDecorator } from "pulsar:decorators";
+
+const withTag = createDecorator(function(...opts) {
+  var tag = len(opts) >= 1 && opts[0] != nil ? opts[0] : "app";
+  return function(fn, ctx) {
+    return function(...args) {
+      var result = callApply(fn, args);
+      return `[${tag}:${ctx.name}] ${string(result)}`;
+    };
+  };
+});
+
+function inspectArity(fn, ctx) {
+  if (ctx.variadic) {
+    return function(...args) {
+      return callApply(fn, args);
+    };
+  }
+  return nil; // Returning nil keeps the original function untouched
+}
+
+@withTag("AUTH")
+function whoami(user) {
+  return user;
+}
+
+@withTag
+@inspectArity
+function joinTags(prefix, ...tags) {
+  return prefix + ":" + arrayJoin(tags, ",");
+}
+
+print(whoami("alice"));
+print(joinTags("roles", "admin", "dev"));
+```
+
+---
+
+## 5. Developing & Sharing Decorator Libraries (`.puls` Modules)
+
+To build a reusable decorator library for your app or team, export your decorators from a `.puls` module and import them wherever needed. Multi-file relative imports are linked statically at compile time via `bun run compile`:
+
+```puls
+// scripts/my-decorators.puls
+import { createDecorator, compose } from "pulsar:decorators";
+
+export const withAudit = createDecorator(function(...opts) {
+  var area = len(opts) >= 1 && opts[0] != nil ? opts[0] : "core";
+  return function(fn, ctx) {
+    return function(...args) {
+      print(`[audit:${area}] ${ctx.name}`);
+      return callApply(fn, args);
+    };
+  };
+});
+
+export function requireNonEmpty(fn, ctx) {
+  assert(ctx.arity >= 1, ctx.name + " requires at least 1 parameter");
+  return function(...args) {
+    assert(len(args) >= 1 && string(args[0]) != "", ctx.name + ": first argument cannot be empty");
+    return callApply(fn, args);
+  };
+}
+
+export const guardedRpc = compose(withAudit("rpc"), requireNonEmpty);
+```
+
+Import and stack your library decorators alongside `@handler` in your app entrypoint:
+
+```puls
+// scripts/main.puls
+import { guardedRpc } from "./my-decorators.puls";
+
+@handler("greet")
+@guardedRpc
+export function greetUser(name) {
+  return "Hello, " + name + "!";
+}
+```
+
+Compile the linked module bundle to Bytecode v4 and run or inspect it:
+
+```bash
+bun run compile -- -g -s scripts/main.puls scripts/main.json
+cd vm && go run ./cmd/vmrun -inspect ../scripts/main.json
+```
+
+---
+
+## 6. Rules & Pitfalls
+
+- **Declarations only:** Decorators apply only to named `function` declarations (`@dec function f() {}`), not anonymous function expressions (`var f = @dec function() {}` is invalid syntax).
+- **Declaration-time execution:** Decorators run once when control flow executes the function declaration, inside the same VM step, call-depth, and memory cage as all other code.
+- **No `applyDecorator` bypass:** When writing a custom decorator wrapper that invokes nested decorators manually, use `applyDecorator(dec, fn, ctx)` from core built-ins or `compose(...decs)` from `"pulsar:decorators"` so 1-arg `(fn)` and 2-arg `(fn, ctx)` decorators are both dispatched safely.
+
+---
+
+# PulsarScript Security & Threat Model
+
+PulsarScript is designed as **untrusted-code execution infrastructure** for PulsarOS applications. Scripts compile to verified Bytecode v4 and run inside a capability-restricted Go virtual machine (`github.com/PulsarDynamics/pulsarscript/vm`) with hard, uncatchable resource limits.
+
+This document specifies what scripts cannot access by default, how capabilities and budgets are enforced across language, VM, and host boundaries, and what responsibilities remain with the embedding host.
+
+---
+
+## 1. Three-Layer Security Architecture
+
+PulsarScript separates security controls into three distinct enforcement layers:
+
+| Layer | Where Enforced | What It Guarantees |
+| --- | --- | --- |
+| **Language & Compiler** | `Lexer.ts`, `Parser.ts`, `Linker.ts`, `SemanticAnalyzer.ts`, `tools/linter.ts` | No raw pointers, FFI, reflection, dynamic `eval`, or `loadModule`. Calls resolve statically against `vm/hostapi.json`. D15 value semantics prevent shared-reference aliasing across snapshots. `bun run lint` flags undeclared `AppManifest.json` capability scopes at build time. |
+| **Go VM Runtime** | `vm/vm.go`, `vm/hostapi.go` (`VerifyModule`) | Rejects malformed or unauthorized bytecode before execution. Enforces stack/call depth caps, string/collection bounds, heap object/byte caps, step budgets, and wall-clock timeouts. Budget/memory errors are uncatchable by `try/catch`. |
+| **Embedding Host** | `HostCallbacks.HostCall`, PulsarOS API, `contracts/app_manifest.schema.json` | Enforces capability checks against the verified `AppManifest.json` scopes, canonicalizes and sandboxes filesystem paths, isolates per-app KV storage, enforces IPC channel ACLs and rate limits, and bounds external payload sizes. |
+
+---
+
+## 2. Default-Deny Isolation
+
+By default, a PulsarScript VM instance has **zero I/O, filesystem, network, KV, window, or IPC access**:
+
+- Only the **80 pure core built-ins** (`typeOf`, math, strings, arrays, objects, JSON, UTC date helpers, PRNG, decorators, and handler/event registration) execute inside the VM without host intervention.
+- All **20 host functions** (`fsRead`, `fsWrite`, `fsList`, `fsStat`, `fsExists`, `fsDelete`, `fsMkdir`, `fsRename`, `fsCopy`, `fsQuota`, `fsReadBase64`, `fsWriteBase64`, `kvGet`, `kvSet`, `kvDelete`, `emitEvent`, `pollEvent`, `notifyWindow`, `ipcSetContext`, `ipcSend`) trap out via `HOST_CALL` to the host's `HostCallbacks.HostCall` dispatcher.
+- If a host callback is not provided (or denies the capability), the script receives a runtime error (or `nil` in bare `vmrun` without `-sandbox-root`). There is **no ambient authority**: scripts have no access to OS environment variables, raw sockets, OS processes, `fs` outside the host's sandbox root, or another app's memory.
+
+---
+
+## 3. Capability Declaration & Non-Escalation
+
+Capabilities are declared statically in `AppManifest.json` (validated against `contracts/app_manifest.schema.json`):
+
+```json
+{
+  "permissions": {
+    "scopes": ["fs.read", "kv", "events"]
+  }
+}
+```
+
+Valid capability scopes in `contracts/app_manifest.schema.json` are:
+
+| Scope | Granted Access | Host Functions Gated |
+| --- | --- | --- |
+| `fs.read` | Read-only sandboxed filesystem inspection | `fsRead`, `fsList`, `fsStat`, `fsExists`, `fsQuota`, `fsReadBase64` |
+| `fs.write` | Mutating sandboxed filesystem operations | `fsWrite`, `fsDelete`, `fsMkdir`, `fsRename`, `fsCopy`, `fsWriteBase64` |
+| `fs.user` | User-selected file access scope (manifest policy) | Host-mediated user file grants |
+| `kv` | App-scoped key-value persistence | `kvGet`, `kvSet`, `kvDelete` |
+| `events` | Host event queue emission and polling | `emitEvent`, `pollEvent` |
+| `window` | Sending notifications to the app's UI windows | `notifyWindow` |
+| `ipc` | PulsarOS IPC messaging on manifest-allowed channels | `ipcSetContext`, `ipcSend` |
+
+**Can capabilities be escalated at runtime?** **No.**
+- There is no runtime `requestPermission()` or dynamic scope-granting primitive inside PulsarScript.
+- Capabilities are fixed when the host loads the app's `AppManifest.json`.
+- At build time, `bun run lint` checks every `HOST_CALL` against `AppManifest.json` and emits a `missing-capability` error if a script calls a host function whose capability is missing from `permissions.scopes`.
+- At runtime, if a script calls an ungranted host function (including via hand-crafted bytecode), the host returns `ERR_PERMISSION` (`ScriptError`).
+
+---
+
+## 4. Three-Layer Host Call Validation
+
+Every call to a built-in or host function passes through three gates (SPEC §8):
+
+1. **Compile time (`SemanticAnalyzer.ts`)**: Resolves every function call against user declarations and `vm/hostapi.json`. Unknown function names (`Unknown function 'x'.`) and wrong argument counts fail compilation so `try/catch` cannot hide typos.
+2. **Load time (`vm.VerifyModule` in `vm/hostapi.go`)**: Inspects the entire bytecode stream before the VM executes instruction `0`:
+   - Rejects unknown opcodes (`0..52` only) and truncated operands.
+   - Verifies `FUNC` / `CLOSURE` targets exist in `mod.Functions`, upvalue indices are non-negative, and `selfSlot` is in bounds (`0 <= selfSlot < fn.Locals`).
+   - Verifies `INDEX_GET` / `INDEX_SET` operands are `0` or `1`.
+   - Verifies every `HOST_CALL` references a valid string constant in `mod.Constants`, names an entry present in `vm/hostapi.json`, and passes an argument count within `[minArgs, maxArgs]`.
+3. **Call time (`HostFunction.checkCall`)**: Before executing a core built-in or invoking `HostCallbacks.HostCall`, the VM checks argument types (`number`, `string`, `boolean`, `array`, `object`, `function`, `any`, or unions like `string|number`) against `vm/hostapi.json`. Only validated `provider: "host"` calls reach `HostCall`.
+
+---
+
+## 5. Untrusted Bytecode Verification
+
+Because PulsarOS hosts may load `.pulsar` bundles compiled externally, `vm.LoadModule` + `vm.VerifyModule` treats **all incoming bytecode JSON as untrusted input**:
+
+- **Supported format versions**: `vm.LoadModule` loads Bytecode v0–v4 (`BytecodeVersion = 4`) and rejects any unknown or future format version (`> 4`).
+- **Bundle staleness detection**: Bytecode v1–v4 headers embed `"sourceHash": "sha256:<hex>"` computed over the UTF-8 source text so `appbundle` and hosts can verify a bundle matches its `.puls` source.
+- **Continuous fuzzing**: `vm/fuzz_test.go` (`FuzzLoadModuleAndRun`) continuously feeds arbitrary malformed JSON and bytecode streams into `LoadModule` + bounded `Run` under CI and nightly workflows to ensure untrusted bundles cannot panic the Go process or hang execution.
+
+---
+
+## 6. Execution & Memory Budgets (`vm/vm.go`)
+
+Every VM instance runs under explicit resource caps. Hosts select a preset (`RPCVMConfig()`, `ServiceVMConfig()`, `DefaultVMConfig()`) or pass a custom `VMConfig`:
+
+| Resource / Limit | `RPCVMConfig()` | `ServiceVMConfig()` | `DefaultVMConfig()` | Exceeded Behavior |
+| --- | --- | --- | --- | --- |
+| **Step Cap (`MaxSteps`)** | `250,000` | `10,000,000` | `10,000,000` | `ErrStepBudgetExceeded` — **uncatchable** |
+| **Wall Time (`MaxDuration`)** | `1,500 ms` | `10 s` | `10 s` | `ErrTimeBudgetExceeded` — **uncatchable** |
+| **Max String (`MaxStringBytes`)** | `1 MiB` | `4 MiB` | `16 MiB` | `MemoryLimitError` (`ErrMemoryLimit`) — **uncatchable** |
+| **Max Collection (`MaxCollectionLen`)** | `100,000` | `100,000` | `1,000,000` | `MemoryLimitError` (`ErrMemoryLimit`) — **uncatchable** |
+| **Max Heap Objects (`MaxHeapCount`)** | `250,000` | `500,000` | `1,000,000` | `MemoryLimitError` (`ErrMemoryLimit`) — **uncatchable** |
+| **Estimated Live Memory (`MaxMemoryBytes`)** | `16 MiB` | `64 MiB` | `256 MiB` | `MemoryLimitError` (`ErrMemoryLimit`) — **uncatchable** |
+| **Call Depth (`MaxCallDepth`)** | `256` | `256` | `256` | Runtime error — catchable by `try/catch` |
+| **Stack Depth (`MaxStackDepth`)** | `1024` | `1024` | `1024` | Runtime error — catchable by `try/catch` |
+
+**Why uncatchable budgets matter:**
+In `vm/vm.go`, `isUncatchable(err)` returns `true` for `ErrStepBudgetExceeded`, `ErrTimeBudgetExceeded`, `ErrMemoryLimit`, `ErrYielded`, and `ErrSuspended`. Even if a hostile script wraps an infinite loop or string-doubling bomb inside `try { ... } catch (e) { ... }`, the VM immediately unwinds all call frames and aborts execution without entering the `catch` block:
+
+```puls
+// Demonstration: try/catch cannot intercept an uncatchable memory or step budget error.
+function safeCompute(items) {
+  try {
+    return arrayMap(items, function(x) {
+      return x * 2;
+    });
+  } catch (e) {
+    // Only catchable runtime errors (e.g. type mismatch, division by zero) arrive here.
+    return [];
+  }
+}
+
+print(safeCompute([1, 2, 3]));
+```
+
+- **Callbacks share the caller's budget**: Functions passed to `arrayMap`, `arrayFilter`, `arrayReduce`, `arrayFind`, and `arraySort` charge their steps, wall time, and allocations against the active VM execution budget.
+- **Async suspension**: `ErrSuspended` and `sleep`/`yield` unwind cleanly without triggering `catch`, and accumulated step/time/memory budgets carry across resumption (except debugger pause time, which is excluded while paused at a breakpoint).
+
+---
+
+## 7. Inter-Script Isolation & Communication
+
+- **Isolated VM per app**: Each app runs in its own VM instance with private globals, stack, upvalues, and handler table. Scripts cannot read or mutate another app's globals, functions, or heap objects.
+- **Handler isolation**: UI and API calls (`Pulsar.script.call`) can only invoke handlers explicitly registered via `registerHandler(name, fn)` or `@handler` within the app's own bundle. An app cannot call another app's handlers directly.
+- **Controlled communication (`ipcSend`, events)**: Cross-service communication uses `ipcSend(channel, op, payload)`, which is gated by the `ipc` scope, restricted to channels and operations permitted by the app's manifest, and rate-limited by the host. `ipcSetContext` cannot switch a server script to another device or process identity.
+
+---
+
+## 8. Threat Model: Trust Boundaries & Host Responsibilities
+
+### What PulsarScript Defends Against
+
+- **Infinite loops & CPU starvation**: Bounded by `MaxSteps` and `MaxDuration`.
+- **Allocation bombs & OOM**: Bounded by `MaxStringBytes`, `MaxCollectionLen`, `MaxHeapCount`, and `MaxMemoryBytes` (string concatenation, array/object growth, `repeat`, `jsonParse` depth cap of 64).
+- **Try/catch budget evasion**: Prevented by `isUncatchable`.
+- **Malformed or malicious bytecode**: Prevented by `VerifyModule` bounds/opcode/arity validation before execution.
+- **Unregistered host calls**: Prevented at compile time (`SemanticAnalyzer`), load time (`VerifyModule`), and call time (`checkCall`).
+- **Cross-app memory corruption**: Prevented by isolated VM instances and Go memory safety.
+
+### What the Embedding Host Must Enforce
+
+PulsarScript's VM provides the computation cage; the host provides the I/O boundary:
+
+1. **Capability enforcement in `HostCallbacks.HostCall`**: The VM passes validated arguments to `HostCall`; the host must check the app's granted `AppManifest.json` scopes and return `vm.NewScriptError(vm.ErrPermission, ...)` when unauthorized.
+2. **Path canonicalization & root confinement**: For `fs.*` calls, the host must resolve `..`, symlinks, and relative segments and confine paths to the app's sandbox directory (as `vmrun -sandbox-root` does).
+3. **IPC ACLs & rate limiting**: The host must validate `channel` and `op` against app permissions and enforce quotas (`ErrRateLimit`, `ErrQuota`, `ErrQueueFull`).
+4. **KV tenant isolation**: Prefix or partition KV keys by `appId` / user identity so one app cannot read another app's keys.
+5. **Host-side memory & concurrency**: `MaxMemoryBytes` estimates VM-managed values (`Value`, arrays, objects, closures, strings). Large buffers allocated inside external host Go code during a `HostCall` should be bounded by the host (`fsQuota`, payload limits, host timeouts).
+6. **Side channels**: PulsarScript does not attempt constant-time execution or Spectre/timing-channel mitigation; do not place unisolated secret keys directly inside untrusted script memory.
+
+---
+
+# PulsarScript Error Reference
+
+AI coding agents and developers interact with PulsarScript errors across **five stages**: lexing/parsing, module linking, static analysis/linting, bytecode loading/verification, and VM execution (catchable runtime errors vs. uncatchable resource limits).
+
+---
+
+## 1. Error Lifecycle Overview
+
+| Stage | Source | Catchable by `try/catch`? | Typical Cause |
+| --- | --- | --- | --- |
+| **Lexical** | `Lexer.ts` (`ParseError`) | No (fails compile) | Unexpected character, unterminated string/template/`/*` comment, invalid `\escape` or `\u{...}` |
+| **Syntax** | `Parser.ts` (`ParseError`) | No (fails compile) | Missing `;`, missing `)`, invalid expression, using JS-only syntax (`let`, `++`, `=>`, `switch`) |
+| **Linking** | `Linker.ts` (`SemanticError`) | No (fails compile) | Missing imported `.puls` file, circular import, missing export, assigning to imported binding |
+| **Semantic** | `SemanticAnalyzer.ts` (`SemanticError`) | No (fails compile) | Undeclared variable, duplicate declaration, assigning to `const`/function, unknown function, wrong built-in arity, `break`/`continue` outside loop, unreachable code |
+| **Linter** | `tools/linter.ts` (`LintDiagnostic`) | No (CI/build gate) | Unused variables, shadowing, wrong user-function arity, missing `AppManifest.json` capability scope, `@deprecated` usage |
+| **Bytecode Load / Verify** | `vm.LoadModule` / `vm.VerifyModule` | No (fails load) | Unsupported bytecode version (`> 4`), corrupt JSON, unknown opcode, invalid jump/function address, unknown `HOST_CALL` |
+| **Runtime (Catchable)** | `Interpreter.ts` / `vm/vm.go` | **Yes** | Division/modulo by zero, type mismatch (`true + 1`), out-of-bounds index, missing/denied host capability (`ERR_PERMISSION`), `assert()` failure, call/stack depth overflow |
+| **Runtime (Uncatchable)** | `vm/vm.go` (`isUncatchable`) | **No** | Step budget (`ErrStepBudgetExceeded`), wall-clock timeout (`ErrTimeBudgetExceeded`), memory/string/collection cap (`MemoryLimitError`), `ErrYielded`, `ErrSuspended` |
+
+---
+
+## 2. Caught Runtime Error Object (`try / catch`)
+
+When a catchable runtime error occurs inside `try { ... } catch (e) { ... }`, `e` is an object with these exact keys (SPEC §7):
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `kind` | `string` | Always `"runtime"` |
+| `line` | `number \| nil` | Source line of the failing operation, or `nil` if compiled without `-s` |
+| `message` | `string` | Human-readable error message (wording can differ between TS interpreter and Go VM — **do not branch on `e.message`**) |
+| `stack` | `array` | Innermost-first call frame strings, e.g. `["inner (util.puls:2)", "outer (app.puls:5)", "<script> (app.puls:9)"]` |
+
+```puls
+function divide(a, b) {
+  return a / b;
+}
+
+try {
+  print(divide(10, 0));
+} catch (e) {
+  print("kind=" + e.kind + " line=" + string(e.line) + " frames=" + string(len(e.stack)));
+}
+```
+
+---
+
+## 3. Host `ScriptError` Codes (`vm/errors.go`)
+
+Embedding hosts return structured `*vm.ScriptError` values from `HostCallbacks.HostCall`. These map directly to catchable runtime errors with deterministic prefixes (`<CODE>: <message>`):
+
+| Error Code | Constant (`vm/errors.go`) | Meaning | Typical Trigger & Fix |
+| --- | --- | --- | --- |
+| `ERR_PERMISSION` | `ErrPermission` | Access denied to resource | Script called a host function (e.g. `fsWrite`, `kvSet`, `ipcSend`) whose capability is not granted in `AppManifest.json` `permissions.scopes`. Add the required scope or remove the call. |
+| `ERR_QUOTA` | `ErrQuota` | Resource quota exceeded | Storage or disk quota exhausted (check `fsQuota()` before large writes). |
+| `ERR_NOT_FOUND` | `ErrNotFound` | Resource not found | Target file, directory, handler, or IPC endpoint does not exist. Check `fsExists(path)` first or handle `nil` return. |
+| `ERR_TYPE` | `ErrType` | Type mismatch | Host received an unexpected value shape inside a structured payload. |
+| `ERR_RATE_LIMIT` | `ErrRateLimit` | Rate limit exceeded | Too many `ipcSend` or host calls in a short window; back off or batch operations. |
+| `ERR_QUEUE_FULL` | `ErrQueueFull` | Event queue at capacity | Too many queued host/script events (`defaultEventCap = 64` per VM queue); drain with `pollEvent()` or throttle emissions. |
+| `ERR_IO` | `ErrIOError` | I/O operation failed | Underlying filesystem or transport failure (also default wrapper for generic Go errors via `AsScriptError`). |
+| `ERR_TIMEOUT` | `ErrTimeout` | Operation timed out | External host I/O or IPC round-trip timed out before VM budget expired. |
+| `ERR_INVALID` | `ErrInvalid` | Invalid argument or state | Invalid path (e.g. path traversal outside sandbox), malformed IPC channel/op, or invalid state. |
+
+---
+
+## 4. Linter Diagnostic Rules (`tools/linter.ts`)
+
+Running `bun run lint <file.puls>` (and LSP diagnostics) reports structured `LintDiagnostic` entries `{ rule, severity, message, line, column }`:
+
+| Rule | Severity | Trigger | How to Fix |
+| --- | --- | --- | --- |
+| `syntax-error` | `error` | Lexer or parser error | Fix syntax (missing `;`, unsupported JS token, unterminated string). |
+| `no-unused-vars` | `warning` | Declared `var`, `const`, `function`, `param`, `import`, or `catch` binding is never read | Use the binding, export it, register it via `registerHandler` / `@handler` / `@on`, or prefix unused names with `_` (e.g. `_unused`). |
+| `no-shadow` | `warning` | Inner declaration shadows a binding in an enclosing scope | Rename the inner binding or prefix deliberately ignored parameters with `_`. |
+| `unreachable-code` | `warning` | Statements appear after `return`, `break`, or an exhaustive `if/else` return | Remove dead statements after terminating control flow. |
+| `wrong-arity` | `error` | Built-in, host call, or undecorated user function called with wrong argument count | Match the signature in `vm/hostapi.json` or the function declaration. |
+| `no-unknown-host-call` | `error` | Call to a function not declared in scope and not in `vm/hostapi.json` | Fix spelling, import the helper, or declare the function. |
+| `missing-capability` | `error` | Host call requires a capability not listed in `AppManifest.json` `permissions.scopes` | Add the capability (`fs.read`, `fs.write`, `kv`, `events`, `window`, `ipc`) to `AppManifest.json` or remove the call. |
+| `deprecated-function` | `warning` | Calling a user function marked with `@deprecated` | Migrate callers to the replacement API noted in `@deprecated("...")`. |
+| `deprecated-host-call` | `warning` | Calling a `vm/hostapi.json` entry marked `"deprecated"` | Follow the deprecation note before removal in a future minor release. |
+
+---
+
+## 5. Uncatchable VM Sentinel Errors (`vm/vm.go`)
+
+These errors terminate execution immediately and **bypass `try/catch`**:
+
+| Sentinel / Type | Message Pattern | Cause & Mitigation |
+| --- | --- | --- |
+| `ErrStepBudgetExceeded` | `step budget exceeded` | Exceeded `VMConfig.MaxSteps` (250,000 in `RPCVMConfig`, 10M default). Paginate work across calls or reduce loop iterations. |
+| `ErrTimeBudgetExceeded` | `time budget exceeded` | Exceeded `VMConfig.MaxDuration` (1,500 ms in `RPCVMConfig`, 10 s default). Avoid O(N^2) loops and batch large jobs. |
+| `MemoryLimitError` (`ErrMemoryLimit`) | `[line N] memory limit exceeded: ...` | Exceeded `MaxStringBytes`, `MaxCollectionLen`, `MaxHeapCount`, or `MaxMemoryBytes`. Stream/paginate data and avoid building giant concatenated strings or arrays. |
+| `ErrYielded` | `yielded` | Script called `yield()` or `sleep(ms)`; host scheduler resumes later. |
+| `ErrSuspended` | `suspended` | Async host call paused the VM awaiting external completion. |
+
+---
+
+## 6. Common Errors & Fixes
+
+### A. Parse Error: Unsupported JS Syntax or Single Quotes
+
+Invalid:
+
+```text
+let count = 0;
+count++;
+var msg = 'hello';
+```
+
+Fixed:
+
+```puls
+var count = 0;
+count += 1;
+var msg = "hello";
+print(`${msg}: ${count}`);
+```
+
+### B. Semantic Error: Unknown Function or Undeclared Variable
+
+Invalid:
+
+```text
+// Error: Unknown function 'push'. / Variable is not defined.
+var xs = [1, 2];
+push(xs, 3);
+total = 10;
+```
+
+Fixed:
+
+```puls
+var xs = [1, 2];
+xs = arrayPush(xs, 3);
+var total = 10;
+print(xs);
+print(total);
+```
+
+### C. Semantic Error: Element Assignment Used as Expression or Invalid Target
+
+Invalid:
+
+```text
+// Compile error: Element/property assignment must be a statement and start with a variable.
+var a = [1, 2];
+var b = (a[0] = 9);
+```
+
+Fixed:
+
+```puls
+var a = [1, 2];
+a[0] = 9;
+var b = a;
+print(b);
+```
+
+### D. Runtime Error: Mixed Comparison or Arithmetic on Non-Numbers
+
+Invalid:
+
+```text
+// Runtime Error: < requires two numbers or two strings; + requires numbers unless a side is string.
+print("1" < 2);
+print(true + 1);
+```
+
+Fixed:
+
+```puls
+print(number("1") < 2);
+print((true ? 1 : 0) + 1);
+```
+
+### E. Linter / Capability Error: Calling Host API Without Manifest Scope
+
+Invalid (if `AppManifest.json` only has `"scopes": ["fs.read"]`):
+
+```text
+// Lint error [missing-capability]: 'kvSet' requires capability 'kv'
+// Runtime error: ERR_PERMISSION
+kvSet("theme", "dark");
+```
+
+Fixed (`AppManifest.json` includes `"scopes": ["fs.read", "kv"]` and script checks availability):
+
+```puls
+// Ensure "kv" is listed in AppManifest.json -> permissions.scopes
+var theme = kvGet("theme");
+if (theme == nil) {
+  print("using default theme");
+}
+```
+
+---
+
+# PulsarScript Language Specification — v1.0
+
+**Status:** v1.0 (extended through runtime release v1.3, November 2026) specifies the complete PulsarScript language and bytecode runtime. Building on v0.1–v0.5 (D1–D19 resolved), v1.0–v1.3 adds string escape sequences (§2.4), template literals (§2.4), closures with upvalues and function expressions (§3, §6), function decorators and rest parameters with `"pulsar:decorators"`, copy-on-write collection updates preserving D15 value semantics (§3.3), lexicographic code-point string ordering (§4.3), lifted nested index assignment targets (§4.5), pragmatic syntax (`/* ... */`, ternary `?:`, hex `0x...` and scientific `1e3` literals with unified `parseFloat`/`number()`), static unreachable-code/duplicate/arity checks with column numbers and caught error `stack` traces (§7), the full standard library (§8), events/`sleep`/`yield` + async host suspension, build-time `import`/`export` modules (§5, §6), memory limits (§7), Bytecode v4 with backward compatibility for v0–v3 (§10), and host-call deprecation/compatibility policy (§8, §10).
+
+**Authority:** the conformance suite in `tests/conformance/` is the executable form of this document (312 cases passing on both runtimes). A rule without a conformance case is not yet pinned. Every language change must update this file and add or adjust cases in the same pull request.
+
+**Runtimes covered:**
+
+| Name | Path | Role |
+| --- | --- | --- |
+| `vm` | `compile.ts` → JSON bytecode → Go VM (`vm/`, CLI `vm/cmd/vmrun`; imported by pulsaros-api as a Go module) | Production runtime. Scripts in PulsarOS apps run here. |
+| `interp` | `Lexer` → `Parser` → `SemanticAnalyzer` → `Interpreter` (TypeScript; `repl.ts`, `host.ts`) | Development runtime (REPL, embedding). Its future is decision A1 in the development plan. |
+
+---
+
+## 1. Source text
+
+- Source files use the extension **`.puls`**, are UTF-8, and are read as a whole. (`.poo`, the old extension, is still compiled with a deprecation warning.)
+- A packaged PulsarOS app, which carries its compiled scripts, is a **`.pulsar`** file (§9).
+- **Whitespace:** space, tab, carriage return and newline separate tokens. Newlines also advance the line counter used in error messages.
+- **Comments:** `//` to the end of the line, and non-nesting block comments `/* ... */` (unterminated block comment is a lexical error).
+- **Statements end with `;`**, except block statements, `if`, `while`, `for`, `function` and `try` declarations.
+
+## 2. Lexical grammar
+
+### 2.1 Keywords
+
+`var` `const` `function` `return` `if` `else` `while` `for` `break` `continue` `print` `try` `catch` `true` `false` `nil` `import` `export`
+
+`of` (`for (var x of ...)`), `from`, and `as` (`import`/`export`) are contextual identifiers and remain valid identifiers elsewhere.
+
+### 2.2 Identifiers
+
+A letter or `_`, followed by letters, digits or `_`. Identifiers are case-sensitive. A keyword cannot be an identifier.
+
+### 2.3 Number literals
+
+Decimal digits (`42`, `3.25`, `0.5`, `.5`), optional exponent (`1e3`, `1.5e-2`, `1E+4`), and hexadecimal integer literals (`0xff`, `0x10AB`). There are no octal/binary literals or digit separators. A trailing dot (`1.`) is not part of a number: it lexes as `1` followed by `.`. Numbers are IEEE-754 double precision. `number(s)` and `parseFloat(s)` accept the same decimal + exponent grammar.
+
+### 2.4 String literals and template literals
+
+Double-quoted strings `"hello"` and backtick template literals `` `Hi ${name}` `` may span lines.
+- Supported escapes in strings: `\n`, `\t`, `\r`, `\\`, `\"`, and `\u{X...}` (1–6 hex digits for Unicode scalar value `0..0x10FFFF`, excluding surrogates `0xD800..0xDFFF`). Any other escape sequence (such as `\q`, `\$`, or `\` `) is a lexical error.
+- Template literals also support `` \` `` and `\$` (literal `$` not followed by `{` needs no escape), arbitrary interpolated expressions `${expr}` including nested templates and object literals, and evaluate parts strictly left-to-right as string concatenation. Tagged templates are not supported.
+- An unterminated string, template literal, or Unicode escape is a lexical error.
+
+### 2.5 Operators and punctuation
+
+`+ - * / % ! = += -= *= /= %= == != < <= > >= && || ? : ( ) { } [ ] . ... , ; @`
+
+`? :` is right-associative ternary conditional evaluation (evaluating only the chosen branch). There is no `++`/`--`, `switch`, or `do…while`. Any other character is a lexical error ("Unexpected character").
+
+## 3. Values and types
+
+| Type | Literal | `typeOf` | Notes |
+| --- | --- | --- | --- |
+| number | `42`, `3.25` | `"number"` | IEEE-754 double |
+| string | `"text"` | `"string"` | immutable |
+| boolean | `true`, `false` | `"boolean"` | |
+| nil | `nil` | `"nil"` | the absence of a value; uninitialised variables and functions without a return value produce `nil` |
+| array | `[1, "a", true]` | `"array"` | ordered list of any values |
+| object | `{name: "x", n: 1}` | `"object"` | string keys to any values; keys in a literal are identifiers, a repeated key keeps the last value |
+| function | `function(x) { ... }`, `function name(...)` | `"function"` | a declared function or closure expression capturing lexical variables; prints as `<fn name>` or `<fn anonymous>` |
+
+**Functions and closures:** declared functions and anonymous/named `function(params) { body }` expressions are first-class values that can be stored, passed, returned, and compared (`==` compares closure/function identity). Nested functions and function expressions capture enclosing local variables as shared Lua-style upvalues (closed cleanly when blocks, loops, functions, or `try` blocks exit or unwind). Named function expressions bind their name inside their own body only. `registerHandler(name, fnOrName)` accepts either a top-level function name or a function/closure value. Built-ins and host calls are not values.
+
+### 3.1 Truthiness
+
+`nil` and `false` are falsy. **Every other value is truthy, including `0` and `""`.**
+
+### 3.2 Printing values
+
+`print(expr)` writes one line. `string(v)`, `concat(…)` and `+` with a string use the same printed form.
+
+- **Numbers** print as JavaScript prints them: the shortest form that round-trips, `5`, `3.5`, `0.30000000000000004`, `3628800`; exponent form from `1e21` up and below `1e-6` (`1e+21`, `1e-7`); `NaN`, `Infinity`, `-Infinity`. Negative zero prints as `0`. (Fixed on the `vm` in D14.)
+- **Booleans** print as `true`/`false`, **nil** as `nil`, **strings** as their text without quotes.
+- **Arrays** print as `[e1, e2]`: elements separated by `, `, strings inside quoted with JSON escapes. `[]` when empty.
+- **Objects** print as `{k: v}` with keys in sorted order (by code unit). A key that is an identifier prints bare; any other key is quoted. Values follow the array rule. `{}` when empty.
+
+```
+print([1, "two", nil, [3.5]]);          // [1, "two", nil, [3.5]]
+print({b: 2, a: "x"});                  // {a: "x", b: 2}
+print(objSet({}, "with space", 1));     // {"with space": 1}
+```
+
+(Fixed on the `vm` in D17, which printed `<?>`; implemented on `interp` in D4.)
+
+### 3.3 Arrays and objects are values
+
+Arrays and objects have **value semantics**: no operation changes an existing array or object. The `array*`/`obj*` built-ins (§8) return a new array or object, so the result must be assigned:
+
+Arrays and objects have **value semantics** (D15): logically, no write mutates an existing array or object value seen through another variable. Internally, the Go VM backs arrays and objects with Conchon–Filliâtre copy-on-write (CoW) persistent handles so linear appends (`a[len(a)] = v`) and key updates (`o[k] = v`, `objDelete`) run in O(1) amortized time and memory on unshared paths without copying the whole container. (`o.list[0] = 1` still leaves any prior snapshot of `o` unchanged.)
+
+`arrayPop(a)` returns the last element (or `nil`) and does not shorten `a`; use `arraySlice(a, 0, arrayLen(a) - 1)` for the rest.
+
+## 4. Expressions
+
+### 4.1 Precedence (lowest to highest)
+
+| Level | Operators | Associativity |
+| --- | --- | --- |
+| Assignment | `=` `+=` `-=` `*=` `/=` `%=` | right |
+| Ternary | `? :` | right |
+| Logical OR | `\|\|` | left |
+| Logical AND | `&&` | left |
+| Equality | `==` `!=` | left |
+| Comparison | `<` `<=` `>` `>=` | left |
+| Additive | `+` `-` | left |
+| Multiplicative | `*` `/` `%` | left |
+| Unary | `!` `-` | right |
+| Call, index, member | `f(args)` `x[k]` `o.key` | left |
+| Primary | literals, templates, `function(...) { ... }`, identifiers, `( expr )`, array and object literals | |
+
+### 4.2 Arithmetic
+
+`+ - * /` on two numbers have IEEE-754 semantics, **except that division by zero is a runtime error** in both runtimes. `%` is the remainder with the sign of the dividend (`-7 % 3` is `-1`, `7.5 % 2` is `1.5`); `%` by zero is a runtime error. Unary `-` negates a number.
+
+**`+` concatenates when either operand is a string**, converting the other operand to its printed form (§3.2): `"a" + 1` → `"a1"`, `"v: " + nil` → `"v: nil"`, `"xs: " + [1]` → `"xs: [1]"`. `+` is left-associative, so `1 + 2 + "x"` is `"3x"` and `"x" + 1 + 2` is `"x12"`. (Fixed in D6.)
+
+Any other arithmetic on a non-number, such as `true + 1` or `-"a"`, is a runtime error, and so is passing the wrong type to a built-in (`abs("x")`). `interp` keeps a `strictTypes: false` option for old embedders that coerces built-in arguments instead; it is off by default and outside the language.
+
+### 4.3 Comparison and equality
+
+`< <= > >=` compare two numbers OR two strings (lexicographically by Unicode code point, so astral characters like `"\u{1F600}"` sort after BMP `"\u{FFFF}"` identically in UTF-8 and JS code-point iteration). Comparing mixed types (such as `"1" < 2`) is a catchable runtime error. `==` and `!=` compare type and value, with **no type coercion**: `1 == "1"` is `false`, and `nil == false` is `false`. **Arrays and objects compare by contents**, recursively: `[1, [2]] == [1, [2]]` and `{a: 1, b: 2} == {b: 2, a: 1}` are `true`. `arrayIndexOf` and `arrayIncludes` use the same equality.
+
+### 4.4 Logical operators
+
+`!x` is `true` when `x` is falsy. `a && b` and `a || b` always evaluate to `true` or `false` (never to an operand) and **short-circuit**: `b` is not evaluated when `a` decides the result. `&&` binds tighter than `||`. (Fixed in D16.)
+
+### 4.5 Assignment
+
+`name = expr` assigns to an existing variable and evaluates to the assigned value, so `a = b = 5` sets both. Assigning to an undeclared name, a `const` (§6) or a function declaration is a compile-time error. (Fixed on the `vm` in D3; it used to create a global silently.)
+
+**Compound assignment** `x op= e` (for `+ - * / %`) is `x = x op e`.
+
+**Element and property assignment** `a[i] = v`, `o.key = v`, `a[i][j] = v`, `o.list[0] += 1` (v0.5):
+- Arrays and objects are values (§3.3), so assignment builds a copy with the new element and stores it back into the **variable at the root** of the target. Any other variable that held the old array or object is unchanged.
+- The root must be a variable: `f()[0] = 1` is a compile-time error.
+- It is a **statement** of its own (an expression statement or a `for` increment), not an expression: `x = (a[0] = 1)` is a compile-time error.
+- Any expression may serve as an index in a nested write (`o.items[len(o.items)] = i` or `o[getKey()][idx + 1] = v`); keys are evaluated once from outer to inner, avoiding duplicate side effects. Compound element assignment (`a[i] += v`) evaluates its indices and updates the element in place.
+- Writing at index `len(a)` appends; any other index outside `0..len(a)-1` is a runtime error. Strings cannot be assigned into.
+
+### 4.6 Calls
+
+`name(arg, …)` calls a user function declared with `function` or a function in the registry (§8). At most 255 arguments. A user function with the same name as a built-in takes precedence. Any other expression that produces a function value can be called too: a variable or parameter holding one (`f(x)`), an element (`fns[0](x)`) or a property (`handlers.save(x)`); a local or global variable shadows a function or built-in of the same name.
+
+**Calls are resolved at compile time.** A name that is neither a user function nor in the registry is a compile-time error (`Unknown function 'x'.`), and so is a wrong argument count for a built-in. Argument *types* are checked when the call runs. (Fixed in D3: unknown names used to compile as host calls that failed at runtime, where `try`/`catch` could swallow them.)
+
+**Top-level functions are hoisted:** a call resolves to any function declared at the top level of the file, including one declared later and including calls made before the declaration. Functions declared inside a block are callable after their declaration within that block. (Fixed in D2.)
+
+### 4.7 Indexing and member access
+
+`x[k]` reads an element (v0.5):
+
+| `x` | `k` | Result |
+| --- | --- | --- |
+| array | integer number | the element; outside `0..len(x)-1` is a runtime error |
+| string | integer number | the character (Unicode code point) at that position, as a string |
+| object | string | the property's value, or `nil` when the key is missing |
+
+`o.key` is `o["key"]` for objects; on any other value it is a runtime error. A non-integer index, a non-string object key, or indexing `nil`, a number or a boolean is a runtime error. All of these are catchable.
+
+
+## 5. Statements
+
+| Statement | Form | Notes |
+| --- | --- | --- |
+| Expression | `expr;` | value discarded |
+| Print | `print(expr);` | writes one line (§3.2) |
+| Variable | `var name;` / `var name = expr;` | without an initializer the value is `nil` |
+| Block | `{ … }` | opens a scope |
+| If | `if (cond) stmt` / `if (cond) stmt else stmt` | `else if` is an `if` in the else branch |
+| While | `while (cond) stmt` | |
+| Constant | `const name = expr;` | must be initialised; cannot be reassigned, nor its elements |
+| For | `for (init; cond; incr) stmt` | each part optional; `init` may be a `var` scoped to the loop |
+| For…of | `for (var x of e) stmt` / `for (const x of e) stmt` | `e` is evaluated once: an array yields its elements, an object its keys in sorted order, a string its characters; anything else is a runtime error |
+| Break | `break;` | leaves the innermost loop |
+| Continue | `continue;` | goes to the next iteration (a `for` loop runs its increment first) |
+| Function | `function name(p1, p2) { … }` / `function name(p1, ...rest) { … }` | top level or nested in blocks (capturing enclosing locals); optional trailing `...rest` parameter collects extra arguments into an array; may be prefixed with `@decorator` annotations (§5.1) |
+| Return | `return;` / `return expr;` | `return;` yields `nil` |
+| Try/catch | `try { … } catch (e) { … }` | `(e)` may be omitted |
+| Import | `import { a, b as c } from "./util.puls";` | top-level only; resolved and linked at build time (no cycles, immutable local bindings) |
+| Export | `export function/var/const ...` / `export { a, b as c };` | top-level only |
+
+There is no `switch`, `do…while` or `let`. `break` and `continue` must be inside a loop of the same function (a compile-time error otherwise); they leave any blocks and `try` blocks in between. Unreachable code after terminating statements and duplicate top-level/local/parameter declarations are compile-time errors.
+
+A syntax error stops compilation. The parser recovers after each error so that **every** syntax error in the file is reported in one pass, each with its line. (Fixed in D13: errors used to be swallowed and the statement silently dropped.)
+
+### 5.1 Decorators & `"pulsar:decorators"`
+
+Function declarations (top-level, nested, or `export`ed) may be preceded by one or more `@expr` decorators (`@ident`, `@a.b`, `@ident(args...)`, `@f(a)(b)`, or `@(expr)`). Decorator expressions are evaluated **top-to-bottom** and applied **bottom-to-top** (innermost first).
+
+- **Custom decorators** are ordinary PulsarScript functions taking `(fn)` or `(fn, ctx)` (or `...args`) and returning a replacement function (or `nil` to keep `fn`). `ctx` is `{__pulsarDecoratorContext: true, kind: "function", name, params, restParam, arity, variadic}`. Decorated functions are immutable (`const`-like) bindings.
+- **Core built-in decorators** (available without import unless shadowed by a declaration/import of the same name):
+  - `@handler` / `@handler(name)`: registers the function via `registerHandler(name ?? ctx.name, fn)`.
+  - `@on(event)`: registers the function via `on(event, fn)`.
+  - `@deprecated` / `@deprecated(message)`: emits a compile-time and lint warning on call sites; no-op at runtime.
+- **Standard decorator library (`import { ... } from "pulsar:decorators"`):** provides `isDecoratorContext`, `createDecorator`, `compose`, `handler`, `onEvent`, `deprecated`, `memoize`, `once`, `retry`, `log`, `timed`, `validate`, and `catchDefault`.
+
+## 6. Scope and variables
+
+- **Lexical block scoping.** Every block, function body and `for` loop opens a scope. An inner declaration shadows outer ones until the scope ends.
+- Declaring the same name twice in one scope is an error.
+- **Top-level variables are globals**: a `var` outside every function, block and `try` block. Function bodies may read and assign globals declared anywhere in the file; at the top level a global must be declared before it is used. (Fixed in D1: the `vm` used to compile them as locals that functions could not see.)
+- A `var` inside a block, function body, `for` initializer or `try` block is local.
+- `const` declares a variable the same way (global at the top level, local elsewhere) that cannot be assigned again, directly or through an element or property.
+
+- Function parameters and `var`s inside a function are local to each call.
+- **Closures:** functions declared inside blocks or function expressions capture variables from enclosing blocks, loops (`for...of` closes per-iteration bindings cleanly), or functions into Lua-style upvalues shared across closures over the same slot. Values still follow D15 value semantics: reassigning the outer variable updates what capturing closures see, while updating an element of a captured collection replaces that variable's copy without mutating other snapshots.
+- **Modules:** build-time `import` and `export` are linked into one single-chunk bundle by `Linker` / `compile.ts`. Dependencies execute once in topological post-order before the entry script. Import cycles, missing modules/exports, and assigning to an imported binding are compile-time errors. Multi-file line/file maps (`sources`/`fileMap`) preserve original file names and line numbers in `e.stack`.
+
+## 7. Errors
+
+| Kind | When | Effect |
+| --- | --- | --- |
+| Lexical | unexpected character, unterminated string | compilation fails |
+| Syntax | grammar violation | compilation fails; all syntax errors are reported |
+| Semantic | undefined variable, assignment to an undeclared name, duplicate declaration, unknown function, wrong argument count for a built-in | compilation fails (both runtimes run the same analyzer) |
+| Runtime | type errors, division by zero, unknown host call, stack overflow, budget exceeded | unwinds to the nearest `try`; uncaught, the program stops with a message and source line |
+
+`try { A } catch (e) { B }`: if a runtime error occurs in `A`, including inside any function called from `A`, the calls are unwound and execution continues in `B` with `e` bound to the error. Errors that occur before execution (lexical, syntax, semantic) cannot be caught, and neither can running out of the step or time budget.
+
+**The caught value** is an object (fixed in D7):
+
+| Key | Value |
+| --- | --- |
+| `kind` | `"runtime"` (the only catchable kind) |
+| `line` | source line of the failing operation (for an operator, the operator's line; for a call, the function name's line), or `nil` when the bytecode has no line map. (Fixed in D18.) |
+| `message` | human-readable description. The text is **not** part of the language and differs between runtimes (`"Division by zero."` vs `"division by zero"`); don't branch on it. |
+| `stack` | array of call frame strings ordered innermost-first (e.g. `["inner (util.puls:2)", "outer (app.puls:5)", "<script> (app.puls:9)"]`, using `line N` in single-file programs). |
+
+```
+try { var x = 1 / 0; } catch (e) { print(objGet(e, "kind") + " at line " + objGet(e, "line") + ", frames: " + len(e.stack)); }
+```
+
+`return` inside `try` returns from the function normally; it is not caught, and it leaves no handler behind. (Fixed in D19.)
+
+**Limits.** Every execution is bounded by default (D10, LANG-01, LANG-11):
+
+| Limit | Default (`vmrun`/REPL) | RPC (`RPCVMConfig`) | Service (`ServiceVMConfig`) | When exceeded | Configure |
+| --- | --- | --- | --- | --- | --- |
+| Call depth | 256 nested calls | 256 | 256 | runtime error, **catchable** | `VMConfig.MaxCallDepth`; `limits.maxCallDepth` |
+| Stack depth (`vm`) | 1024 values | 1024 | 1024 | runtime error, catchable | `VMConfig.MaxStackDepth`; `vmrun -max-stack` |
+| Steps | 10,000,000 | 10,000,000 (`pulsaros-api`: 250k) | 10,000,000 | `step budget exceeded`, **not catchable** | `VMConfig.MaxSteps`; `limits.maxSteps` |
+| Wall time | 10 s | 10 s (`pulsaros-api`: 1.5 s) | 10 s | `time budget exceeded`, **not catchable** | `VMConfig.MaxDuration`; `limits.timeoutMs` |
+| Single string bytes | 16 MiB | 1 MiB | 4 MiB | `memory limit exceeded`, **not catchable** | `VMConfig.MaxStringBytes`; `-max-string` |
+| Single collection len | 1,000,000 | 100,000 | 100,000 | `memory limit exceeded`, **not catchable** | `VMConfig.MaxCollectionLen`; `-max-elements` |
+| Live heap objects | 1,000,000 | 200,000 | 500,000 | `memory limit exceeded`, **not catchable** | `VMConfig.MaxHeapCount`; `-max-heap` |
+| Estimated live memory | 256 MiB | 16 MiB | 64 MiB | `memory limit exceeded`, **not catchable** | `VMConfig.MaxMemoryBytes`; `-max-memory` |
+
+Async host suspensions (`ErrSuspended`) and `sleep`/`yield` are **not catchable** by `try/catch`; however, errors delivered on async resume ARE caught by an enclosing `try/catch`, and step/time/memory budgets carry across suspensions. Callback functions passed to `arrayMap`/`arrayFilter`/`arrayReduce`/`arrayFind`/`arraySort` share the caller's step/time/memory budgets.
+
+## 8. Built-in functions and host calls
+
+Every function a script can call without declaring it is listed in **`vm/hostapi.json`**, the one registry read by the compiler, the analyzer, the interpreter and the Go VM (decision A3; fixed D5, where each runtime kept its own list). An entry gives the name, the parameters with their types, the return type and, for host calls, the capability it will require (decision A4, not enforced yet).
+
+- **Core** functions are pure and implemented inside every runtime, so they behave the same on every host.
+- **Host** functions are supplied by the embedding host (the PulsarOS API's script manager, `host.ts` bridges, or `vmrun -sandbox-root` for `fsRead`/`fsWrite`/`fsList`/`fsExists`). A host that does not provide one raises a runtime error when it is called; `vmrun` alone returns `nil`.
+
+Host calls are encapsulated in three layers:
+
+1. **Compile time:** the analyzer and the compiler resolve each call. Unknown names and wrong argument counts are compile errors (§4.6).
+2. **Load time:** the VM verifies a module before running it: every opcode is known, and every `HOST_CALL` names a registry entry with a valid argument count. Hand-written or stale bytecode that calls anything else is rejected with `invalid module: unknown host call …`.
+3. **Call time:** argument types are checked against the registry. Core calls run inside the VM; only host entries reach the host's `HostCall` callback.
+
+To add a built-in: add the entry to `hostapi.json`, implement it in `Interpreter.ts` (core or host) and, for core, in `vm/builtins.go`, add conformance cases, and run `bun run gen:hostapi` to refresh the table below. Tests on both sides fail if an entry has no implementation or an implementation has no entry.
+
+Notes on the core functions:
+- String indices and lengths (`len`, `indexOf`, `lastIndexOf`, `substr`, `padStart`, `padEnd`, `charCodeAt`) count Unicode code points.
+- `round` rounds halves up (toward +Infinity) as JavaScript does, so `round(-2.5)` is `-2`.
+- `parseInt` and `parseFloat` parse the **whole** string: `parseInt("19", 8)` and `parseInt("12px", 10)` are `nil`.
+- `randomInt(a, b)` includes both bounds. After `randomSeed(n)` the sequence repeats on the same runtime, but the two runtimes use different generators.
+- `toUpper`/`toLower` use simple case mapping; characters whose case changes length (such as `ß`) may differ between runtimes.
+- `loadModule` was removed from the registry (D8); static build-time `import`/`export` modules replace dynamic loading.
+- Registry entries may carry `"deprecated": "<note>"` (LANG-15): `SemanticAnalyzer` records a compile warning for at least one minor release before removal.
+
+<!-- hostapi:begin (generated by scripts/gen-hostapi-docs.ts; do not edit) -->
+
+**Core** (implemented by every runtime; no host needed):
+
+| Function | Parameters | Returns | Behaviour |
+| --- | --- | --- | --- |
+| `typeOf(value)` | value: any | string | Type name: nil, number, string, boolean, array or object. |
+| `string(value)` | value: any | string | Printed form of a value (§3.2). |
+| `number(value)` | value: any | number\|nil | Numbers as-is; true/false to 1/0; a decimal-literal string to its number; anything else to nil. |
+| `concat(…parts)` | parts: any | string | Joins the printed forms of all arguments. |
+| `len(value)` | value: string \| array | number | Length of a string in Unicode code points, or of an array. |
+| `abs(n)` | n: number | number | Absolute value. |
+| `floor(n)` | n: number | number | Largest integer not greater than n. |
+| `ceil(n)` | n: number | number | Smallest integer not less than n. |
+| `round(n)` | n: number | number | Nearest integer; halves round up (toward +Infinity), as in JavaScript. |
+| `sqrt(n)` | n: number | number | Square root; NaN for negative n. |
+| `pow(base, exponent)` | base: number, exponent: number | number | base raised to exponent. |
+| `min(a, b)` | a: number, b: number | number | Smaller of a and b. |
+| `max(a, b)` | a: number, b: number | number | Larger of a and b. |
+| `clamp(n, lo, hi)` | n: number, lo: number, hi: number | number | min(max(n, lo), hi). |
+| `isInteger(value)` | value: any | boolean | True for a number with no fractional part. |
+| `isFinite(value)` | value: any | boolean | True for a number that is not NaN or ±Infinity. |
+| `sin(n)` | n: number | number | Sine of n in radians. |
+| `cos(n)` | n: number | number | Cosine of n in radians. |
+| `tan(n)` | n: number | number | Tangent of n in radians. |
+| `atan2(y, x)` | y: number, x: number | number | Two-argument arctangent of y/x in radians. |
+| `log(n)` | n: number | number | Natural logarithm of n. |
+| `log10(n)` | n: number | number | Base-10 logarithm of n. |
+| `exp(n)` | n: number | number | Euler's number e raised to the power n. |
+| `mathPi()` | — | number | The ratio of a circle's circumference to its diameter (pi). |
+| `mathE()` | — | number | Euler's number (e). |
+| `toUpper(s)` | s: string | string | Upper case (Unicode simple case mapping). |
+| `toLower(s)` | s: string | string | Lower case (Unicode simple case mapping). |
+| `trim(s)` | s: string | string | Removes leading and trailing whitespace. |
+| `indexOf(s, sub, start?)` | s: string, sub: string, start: number | number | Code-point index of the first occurrence of sub at or after start (default 0), or -1. |
+| `lastIndexOf(s, sub, start?)` | s: string, sub: string, start: number | number | Code-point index of the last occurrence of sub at or before start (default end), or -1. |
+| `split(s, sep)` | s: string, sep: string | array | Splits s by sep (or into code points when sep is empty). |
+| `replace(s, target, replacement)` | s: string, target: string, replacement: string | string | Replaces all non-overlapping occurrences of target with replacement. |
+| `startsWith(s, prefix)` | s: string, prefix: string | boolean | Whether s begins with prefix. |
+| `endsWith(s, suffix)` | s: string, suffix: string | boolean | Whether s ends with suffix. |
+| `repeat(s, count)` | s: string, count: number | string | Concatenates count copies of s (count truncated toward zero; non-negative). |
+| `padStart(s, length, fill?)` | s: string, length: number, fill: string | string | Pads the start of s with fill (default space) up to length code points. |
+| `padEnd(s, length, fill?)` | s: string, length: number, fill: string | string | Pads the end of s with fill (default space) up to length code points. |
+| `charCodeAt(s, index)` | s: string, index: number | number\|nil | Unicode code point at code-point index, or nil if out of range. |
+| `fromCharCode(code)` | code: number | string | Single-character string for Unicode scalar value code. |
+| `substr(s, start, length)` | s: string, start: number, length: number | string | Up to length code points from start (both truncated toward zero; negative values are errors). |
+| `parseInt(s, base)` | s: string \| number, base: number | number\|nil | Whole string as an integer in base 2-36 (optional sign, surrounding whitespace); nil if any character is not a digit of the base. |
+| `parseFloat(s)` | s: string \| number | number\|nil | Whole string as a decimal number with optional exponent; nil otherwise. |
+| `toNumberOr(value, fallback)` | value: any, fallback: any | any | number(value), or fallback when that is nil. |
+| `clock()` | — | number | Milliseconds since the Unix epoch. |
+| `dateFormat(ms, pattern?)` | ms: number, pattern: string | string | Formats epoch milliseconds in UTC (default YYYY-MM-DDTHH:mm:ss.SSSZ). |
+| `dateParse(s)` | s: string | number\|nil | Parses an ISO-8601 UTC/offset date string into epoch milliseconds, or nil. |
+| `random()` | — | number | Pseudo-random number in [0, 1). |
+| `randomInt(a, b)` | a: number, b: number | number | Pseudo-random integer in [min(a, b), max(a, b)], bounds truncated toward zero. |
+| `randomSeed(seed)` | seed: number | nil | Seeds random and randomInt so a run is repeatable on the same runtime. |
+| `arrayLen(a)` | a: array | number | Number of elements. |
+| `arrayPush(a, …values)` | a: array, values: any | array | New array with values appended. |
+| `arrayPop(a)` | a: array | any | Last element, or nil when empty. Does not change a. |
+| `arraySlice(a, start, end)` | a: array, start: number, end: number | array | Elements from start up to end (exclusive); indices truncated and clamped; start > end gives []. |
+| `arrayConcat(a, …rest)` | a: array, rest: array | array | New array joining all arguments. |
+| `arrayIndexOf(a, value)` | a: array, value: any | number | Index of the first element == value, or -1. |
+| `arrayJoin(a, sep?)` | a: array, sep: string | string | Joins printed elements using sep (default ","). |
+| `arrayIncludes(a, value)` | a: array, value: any | boolean | Whether any element == value. |
+| `arrayMap(a, fn)` | a: array, fn: function | array | New array containing fn(el) for each element. |
+| `arrayFilter(a, fn)` | a: array, fn: function | array | New array of elements for which fn(el) is truthy. |
+| `arrayReduce(a, fn, initial)` | a: array, fn: function, initial: any | any | Reduces elements left-to-right starting at initial via fn(acc, el). |
+| `arrayFind(a, fn)` | a: array, fn: function | any | First element for which fn(el) is truthy, or nil. |
+| `arraySort(a, cmp?)` | a: array, cmp: function | array | New stably sorted array (numeric/code-point order by default, or cmp(a, b) returning negative/zero/positive). |
+| `objKeys(o)` | o: object | array | Keys in sorted order. |
+| `objValues(o)` | o: object | array | Values in sorted key order. |
+| `objHas(o, key)` | o: object, key: any | boolean | Whether string(key) is a key of o. |
+| `objGet(o, key)` | o: object, key: any | any | Value at string(key), or nil. |
+| `objSet(o, key, value)` | o: object, key: any, value: any | object | New object with string(key) set to value. |
+| `objDelete(o, key)` | o: object, key: any | object | New object without string(key). |
+| `objEntries(o)` | o: object | array | Array of [key, value] pairs in sorted key order. |
+| `objMerge(a, …rest)` | a: object, rest: object | object | New object merging keys left-to-right; later values overwrite earlier ones. |
+| `jsonParse(s)` | s: string | any | Parses JSON text into PulsarScript values (null maps to nil; max depth 64). |
+| `jsonStringify(value)` | value: any | string | Formats a value as JSON with sorted keys (max depth 64; rejects non-finite numbers and functions). |
+| `registerHandler(name, handler)` | name: string, handler: string \| function | nil | Exposes a top-level function by name or function/closure value to the host under name. |
+| `on(event, handler)` | event: string, handler: function | nil | Registers a function listener for named host/script events. |
+| `emit(name, payload?)` | name: string, payload: any | nil | Emits an event {name, payload} to the host or event queue. |
+| `sleep(ms)` | ms: number | nil | Suspends execution for at least ms milliseconds. |
+| `yield()` | — | nil | Yields control back to the host scheduler. |
+| `callApply(fn, args)` | fn: function, args: array | any | Calls fn with elements of args as positional arguments. |
+| `applyDecorator(decorator, target, ctx)` | decorator: function, target: function, ctx: object | function | Invokes decorator(target) or decorator(target, ctx); returns target if result is nil. |
+| `assert(condition, message?)` | condition: any, message: string | any | Returns condition if truthy, or raises a catchable runtime error. |
+
+**Host** (supplied by the embedding host; `vmrun` alone returns `nil`):
+
+| Function | Parameters | Returns | Capability | Behaviour |
+| --- | --- | --- | --- | --- |
+| `kvGet(key)` | key: string | any | `kv` | Value stored under key, or nil. |
+| `kvSet(key, value)` | key: string, value: any | any | `kv` | Stores value under key. |
+| `kvDelete(key)` | key: string | any | `kv` | Removes key. |
+| `fsRead(path)` | path: string | string\|nil | `fs.read` | Contents of the file at path as text, or nil when it does not exist. |
+| `fsList(path)` | path: string | array | `fs.read` | Entries of the folder at path: objects {name, dir, size, modified}. |
+| `fsStat(path)` | path: string | object\|nil | `fs.read` | {name, dir, size, modified} for path, or nil when it does not exist. |
+| `fsExists(path)` | path: string | boolean | `fs.read` | Whether path exists. |
+| `fsWrite(path, content)` | path: string, content: any | boolean | `fs.write` | Writes string(content) to path, creating missing folders. |
+| `fsDelete(path)` | path: string | boolean | `fs.write` | Deletes the file or folder (with its contents) at path. |
+| `fsMkdir(path)` | path: string | boolean | `fs.write` | Creates the folder at path and any missing parents. |
+| `fsRename(from, to)` | from: string, to: string | boolean | `fs.write` | Renames or moves a file or folder. |
+| `fsCopy(from, to)` | from: string, to: string | boolean | `fs.write` | Copies a file or folder (recursively) to a new path. |
+| `fsQuota()` | — | object | `fs.read` | {used, max} in bytes for the user's storage. |
+| `fsReadBase64(path)` | path: string | string\|nil | `fs.read` | Contents of the file at path as Base64, for binary files; nil when it does not exist. |
+| `fsWriteBase64(path, data)` | path: string, data: string | boolean | `fs.write` | Writes Base64-decoded data to path, for binary files. |
+| `emitEvent(payload?)` | payload: any | any | `events` | Sends an event to the host. |
+| `pollEvent()` | — | any | `events` | Next queued event, or nil. |
+| `notifyWindow(payload)` | payload: any | nil | `window` | Sends payload to the app's open windows as an SDK script.event (progress, results of a service). |
+| `ipcSetContext(deviceId, processId)` | deviceId: string, processId: string | nil | `ipc` | Sets the device and process used by ipcSend. |
+| `ipcSend(channel, op, payload)` | channel: string, op: string, payload: any | any | `ipc` | Sends a PulsarOS IPC message; subject to the app's allowed channels and operations. |
+
+<!-- hostapi:end -->
+
+## 9. Programs, handlers and the host
+
+- A program runs top to bottom. Its top-level code calls `registerHandler(name, functionName)` for each function the host may invoke; only registered handlers can be called.
+- An app declares its script in `AppManifest.json` (fixed in D12; one shape for the PulsarOS frontend, `appbundle` and the API loader, schema in pulsaros-api `docs/app_manifest.schema.json`):
+
+  ```json
+  "permissions": { "scopes": ["fs.list"] },
+  "script": {
+    "bundle": "scripts/app.json",
+    "source": "scripts/app.puls",
+    "handlers": [ { "name": "analyze", "mode": "rpc" }, { "name": "watcher", "mode": "service" } ]
+  }
+  ```
+
+  `appbundle` checks that the declared handlers and the registered ones match, and that the bundle was compiled from the current source (§10). The legacy `exports`/`services` forms are still read, with a warning.
+- An app is distributed as a **`.pulsar` package**: a zip archive with `AppManifest.json` at its root and the app's files, including the compiled script bundle. `fruit build` and `appbundle package` write it; `.app`, the old package extension, is still read.
+- **Calling a handler** (fixed in D11): the app sends the IPC envelope `{v: 1, deviceId, processId, channel: "ipc.call", op: "script.call", payload: {appId, handler, args}, nonce, ts}` to the API's `/api/ipc`; services use `script.service.start`, `stop` and `status`. A non-list `args` is the handler's one argument; a list is the argument list. Arguments and results convert between JSON and PulsarScript values in both directions, objects and arrays included. An app can always call its own handlers and no other app's.
+- Handlers run with the app's identity and permissions. A script's `ipcSend(channel, op, payload)` reaches only the channels in the manifest's `permissions.scopes` (none without scopes), is rate-limited and raises a runtime error when refused or when the target fails. `ipcSetContext` cannot switch a server script to another device or process.
+
+## 10. Bytecode format (version 4) & compatibility policy
+
+Produced by `compile.ts`, consumed by the Go VM (`vm/`, a Go module in this repository; hosts import `github.com/PulsarDynamics/pulsarscript/vm` at a `vm/vX.Y.Z` tag). JSON:
+
+```json
+{
+  "format": "pulsarscript-bytecode", "version": 4,
+  "compiler": "pulsarscript 1.3.0", "sourceHash": "sha256:…",
+  "constants": [ … ], "code": [ … ],
+  "functions": [ { "name", "address", "arity", "locals", "variadic"?, "upvalues"?, "selfSlot"? } ],
+  "lineMap": [ … ], "sources"?: [ … ], "fileMap"?: [ … ]
+}
+```
+
+**Header & Compatibility Policy** (decision A5, LANG-15): `format` identifies the file; `version` is the format version (`Bytecode.ts` `BYTECODE_VERSION`, Go `BytecodeVersion`); `compiler` names the compiler that wrote it; `sourceHash` is the SHA-256 of the UTF-8 source, so tools can tell a bundle that is stale against its `.puls` source. The VM guarantees backward compatibility for bytecode versions **N** and **N−1** (and currently loads versions **0 through 4**), rejecting any unsupported or future version with an error asking to recompile or upgrade. Version 0 has no header; version 2 adds `INDEX_GET`, `INDEX_SET`, `MOD`, `FUNC`, `CALL_VALUE`, and `ITER_ITEMS`; version 3 (SPEC v1.0) adds `CLOSURE`, `GET_UPVALUE`, `SET_UPVALUE`, `CLOSE_UPVALUE`, function `upvalues`/`selfSlot` metadata, and multi-file `sources`/`fileMap`; version 4 adds `CALL_APPLY` and `FunctionEntry.variadic` for rest parameters and decorators.
+
+- `code` is a flat array of opcode numbers (0–52), each followed by its operands. The opcode numbers are fixed by `Bytecode.ts`, mirrored in `vm/vm.go` and checked against each other by `vm/opcodes_test.go` and a snapshot test.
+- Operand counts: 1 for `CONST`, `DEFINE_GLOBAL`, `GET_GLOBAL`, `SET_GLOBAL`, `GET_LOCAL`, `SET_LOCAL`, `JUMP`, `JUMP_IF_FALSE`, `ENTER_BLOCK`, `EXIT_BLOCK`, `TRY_PUSH`, `NEW_ARRAY`, `NEW_OBJECT`, `INDEX_GET`, `INDEX_SET`, `FUNC`, `CALL_VALUE`, `CLOSURE`, `GET_UPVALUE`, `SET_UPVALUE`, `CLOSE_UPVALUE`; **2** for `CALL` (address, argument count) and `HOST_CALL` (name constant, argument count); 0 for the rest (`CALL_APPLY` included).
+- Direct calls to `yield()`, `sleep(ms)`, `emit(name, payload?)`, `pollEvent()`, and `callApply(fn, args)` emit `YIELD`, `SLEEP`, `EMIT_EVENT`, `POLL_EVENT`, and `CALL_APPLY` directly.
+- Top-level variables use `DEFINE_GLOBAL` / `GET_GLOBAL` / `SET_GLOBAL`; all other variables use local slots or upvalue cells.
+- `lineMap[i]` and `fileMap[i]` map `code[i]` to its source line and `sources` index when compiled with `-s`.
+
+## 11. Conformance
+
+- `bun run conformance` runs every case on `interp` and on the `vm`. It builds `vm/cmd/vmrun` from the checkout when Go is installed; `PULSARSCRIPT_VMRUN` or `--vmrun` point at another binary, and `--require-vm` fails the run when no VM is available. Cases are compiled with a line map (`-s`).
+- A case is `<name>.puls` plus `<name>.expected`: one line per printed value, then an optional `!error` or `!error: <kind>` line (`parse`, `semantic`, `runtime`, `compile`).
+- Known defects are marked in the case with `// @xfail <runtimes> <defect> <note>`. A marked case that starts passing fails the run until the marker is removed, so fixes are never silent.
+
+## 12. Defect register
+
+| ID | Summary | Runtimes | Status |
+| --- | --- | --- | --- |
+| D1 | Top-level variables compiled as locals; functions could not see globals | vm (interp: globals declared later) | **Fixed** |
+| D2 | Calls to functions declared later failed | both | **Fixed** |
+| D3 | Unknown names not caught at compile time | vm | **Fixed** (v0.3): calls resolve against `hostapi.json`; the VM also rejects unknown host calls at load |
+| D4 | Array and object literals unsupported | interp | **Fixed** (v0.2) |
+| D5 | Built-in sets differ; whitelisted VM built-ins return `nil`; the analyzer rejects interp natives | both | **Fixed** (v0.3): one registry; every core entry implemented on both runtimes |
+| D6 | `+` with strings and implicit coercion differ | both | **Fixed** (v0.2): `+` concatenates with a string; `interp` strict by default |
+| D7 | Caught error value unspecified | both | **Fixed** (v0.2): `{kind, line, message}` |
+| D8 | `loadModule` whitelisted but does nothing | vm | **Closed** (v0.3): removed from the registry; modules are Phase 3 |
+| D9 | Disassembler mis-decodes `CALL` | vmrun | **Fixed** |
+| D10 | No default step/time budget in `vmrun` and `runSource` | both | **Fixed** (v0.3): default budgets everywhere; budget errors are not catchable |
+| D11 | PulsarOS frontend script calls cannot reach the API | integration | **Fixed** (v0.4): real envelope to the connected server; JSON values both ways; nested `ipcSend` without deadlock |
+| D12 | App manifest `script` shape differs between frontend and API | integration | **Fixed** (v0.4): one `script.handlers` shape and schema; reference apps ship compiled bundles |
+| D13 | Syntax errors were swallowed; statements silently dropped | both | **Fixed** |
+| D14 | Number formatting (`-0`, exponent form) | vm | **Fixed** |
+| D15 | `arrayPush`/`arrayPop` do not mutate the variable's array | vm | **Decided** (v0.2): value semantics is the rule; the `vm` already complied |
+| D16 | `&&`/`\|\|`: no short-circuit (interp), stack underflow (vm) | both | **Fixed** |
+| D17 | Arrays and objects print as `<?>` | vm | **Fixed** (v0.2) |
+| D18 | Line map only tracks `var` statements; runtime error lines unreliable | vm | **Fixed** (v0.4) |
+| D19 | `return` inside `try` caught as an error (interp); stale handler after `return` inside `try`, and no frame unwinding for errors in nested calls (vm) | both | **Fixed** |
+
+---
+
+# PulsarScript Quick Reference
+
+## Starting the REPL
+```bash
+bun run repl
+```
+
+## REPL Commands
+| Command | Description |
+|---------|-------------|
+| `.help` | Show help message |
+| `.exit` | Exit REPL |
+| `.clear` | Clear screen |
+| `.reset` | Reset interpreter |
+| `.strict [on\|off]` | Toggle checked built-in arguments (on by default) |
+| `.history` | Show history |
+| `.multiline` | Multi-line input mode |
+
+## Syntax
+
+### Variables
+```javascript
+var x = 10;
+var name = "Alice";
+var flag = true;
+var nothing = nil;
+```
+
+### Operators
+```javascript
++ - * /           // Arithmetic
+== != < > <= >=  // Comparison
+&& ||            // Logical
+!                // Not
+```
+
+### Functions
+```javascript
+function greet(name) {
+  return "Hello, " + name;
+}
+
+var result = greet("World");
+```
+
+### Decorators & Rest Parameters
+```javascript
+import { memoize, createDecorator } from "pulsar:decorators";
+
+// Custom decorator using ...args + callApply
+const withTag = createDecorator(function(...opts) {
+  var tag = len(opts) >= 1 && opts[0] != nil ? opts[0] : "app";
+  return function(fn, ctx) {
+    return function(...args) {
+      return `[${tag}:${ctx.name}] ` + string(callApply(fn, args));
+    };
+  };
+});
+
+// Built-in @handler/@on/@deprecated need no import
+@memoize(32)
+function fib(n) {
+  return n <= 2 ? 1 : fib(n - 1) + fib(n - 2);
+}
+
+@handler("calc.fib")
+@withTag("rpc")
+function calcFib(n) {
+  return fib(n);
+}
+```
+See [Decorators Guide](./docs/decorators-guide.md) for custom `.puls` decorator libraries and `"pulsar:decorators"` exports.
+
+### Control Flow
+```javascript
+// If-else
+if (x > 0) {
+  print("Positive");
+} else {
+  print("Non-positive");
+}
+
+// While
+while (x > 0) {
+  print(x);
+  x = x - 1;
+}
+
+// For
+for (var i = 0; i < 5; i = i + 1) {
+  print(i);
+}
+```
+
+## Built-in Functions
+
+### Type/Conversion
+```javascript
+typeOf(123)        // "number"
+number("42")       // 42
+string(123)        // "123"
+```
+
+### Math
+```javascript
+abs(-5)            // 5
+floor(3.9)         // 3
+ceil(3.1)          // 4
+round(3.5)         // 4
+sqrt(16)           // 4
+pow(2, 3)          // 8
+min(5, 3)          // 3
+max(5, 3)          // 5
+clamp(10, 0, 5)    // 5
+```
+
+### Strings
+```javascript
+len("hello")                    // 5
+toUpper("hello")                // "HELLO"
+toLower("WORLD")                // "world"
+trim("  hi  ")                  // "hi"
+indexOf("hello", "ll")          // 2
+substr("hamburger", 3, 5)       // "burge"
+concat("Hello", " ", "World")   // "Hello World"
+```
+
+### Random
+```javascript
+clock()            // Milliseconds since the Unix epoch
+random()           // Random [0, 1)
+randomInt(1, 6)    // Random int [1, 6], both bounds included
+randomSeed(42)     // Repeatable random/randomInt on this runtime
+```
+
+### Safe Parsing
+```javascript
+parseInt("42", 10)      // 42
+parseInt("1A", 16)      // 26
+parseFloat("3.14")      // 3.14
+toNumberOr("bad", 0)    // 0
+parseInt("19", 8)       // nil (whole string must be digits of the base)
+isInteger(10)           // true
+isFinite("1")           // false (not a number)
+```
+
+### IPC (requires a host IPC bridge)
+```javascript
+ipcSetContext("device-1", "process-1")                   // device/process for later sends
+var res = ipcSend("net.scan", "scan", {worldZone: "airport"})  // result, or a runtime error
+```
+
+### Errors
+```javascript
+try {
+  var x = 1 / 0;
+} catch (e) {
+  print(concat("Caught at line ", objGet(e, "line")));   // e is {kind, line, message}
+}
+```
+
+The full list of built-ins and host calls, with parameter types, is generated into SPEC.md §8 from `vm/hostapi.json`. Calling anything else is a compile-time error.
+
+### Sandboxed I/O (host-provided IO bridge)
+```javascript
+var contents = fsRead("Documents/readme.txt");   // string or nil
+fsWrite("Documents/out.txt", "hello");           // returns true/false
+var entries = fsList("Documents");               // [{ name, isDir, size? }, ...]
+kvSet("key", 123);                               // if kv storage enabled
+print(kvGet("key"));                             // 123
+kvDelete("key");
+```
+
+## Types
+
+```javascript
+1 + "2"                    // "12" (+ concatenates when either side is a string)
+true + 1                   // ERROR: arithmetic needs numbers
+toUpper(123)               // ERROR: wrong argument type
+toUpper(string(123))       // "123" (OK)
+[1, 2] == [1, 2]           // true (arrays and objects compare by contents)
+```
+
+`.strict off` in the REPL makes built-ins coerce their arguments instead of failing. It exists for old embedders and is not part of the language.
+
+## Examples
+
+### Factorial
+```javascript
+function factorial(n) {
+  if (n <= 1) {
+    return 1;
+  }
+  return n * factorial(n - 1);
+}
+
+print(factorial(5));  // 120
+```
+
+### FizzBuzz
+```javascript
+for (var i = 1; i <= 20; i = i + 1) {
+  if (i % 15 == 0) {
+    print("FizzBuzz");
+  } else if (i % 3 == 0) {
+    print("Fizz");
+  } else if (i % 5 == 0) {
+    print("Buzz");
+  } else {
+    print(i);
+  }
+}
+```
+
+### String Manipulation
+```javascript
+var text = "  Hello, World!  ";
+print(len(text));              // 17
+print(len(trim(text)));        // 13
+print(toUpper(trim(text)));    // "HELLO, WORLD!"
+print(substr(text, 2, 5));     // "Hello"
+```
+
+### Type Checking
+```javascript
+function describe(value) {
+  var t = typeOf(value);
+  print(concat("Type: ", t, ", Value: ", string(value)));
+}
+
+describe(42);        // Type: number, Value: 42
+describe("hello");   // Type: string, Value: hello
+describe(true);      // Type: boolean, Value: true
+```
+
+## Error Handling
+
+Errors show source context:
+```
+Runtime Error at line 3:
+Division by zero.
+
+     2 | var y = 0;
+>    3 | var result = x / y;
+                       ^
+     4 | print(result);
+```
+
+With call stacks:
+```
+Call stack:
+  at divide (line 5)
+  in calculate (line 9)
+```
+
+## Tips
+
+- Use `.multiline` for complex functions
+- Use `.reset` if state gets confusing
+- Use `.history` to review commands
+- `arrayPush`, `objSet` and friends return a new value: write `a = arrayPush(a, x);`
+- Use safe parsing (`parseInt`, `parseFloat`) for user input
+
+---
+
+# PulsarOS AppManifest Reference
+
+Schema: `https://pulsaros.dev/schemas/app_manifest.schema.json` (generated from `contracts/app_manifest.schema.json`).
+
+Required top-level fields: `id`, `name`, `version`, `ui`, `permissions`.
+
+| Field | Type / Format | Description |
+| --- | --- | --- |
+| `$schema` | `string` | Object configuration. |
+| `id` (required) | `string` | Reverse-DNS or dotted lowercase application identifier. |
+| `name` (required) | `string` | Object configuration. |
+| `version` (required) | `string` | Semantic version (MAJOR.MINOR.PATCH). |
+| `description` | `string` | Object configuration. |
+| `author` | `string` | Object configuration. |
+| `icon` | `string` | Object configuration. |
+| `sdkVersion` | `string` | Target PulsarOS App SDK version stamped by fruit build (APP-03). |
+| `ui` (required) | `object` | Object configuration. |
+| `script` | `object` | Object configuration. |
+| `permissions` (required) | `object` | Object configuration. |
+| `fileTypes` | `array` | Object configuration. |
+
+## Full Valid Example
+
+```json
+{
+  "id": "com.pulsaros.file-manager-lite",
+  "name": "File Manager Lite",
+  "version": "1.0.1",
+  "description": "Manage app files with PulsarScript RPC handlers.",
+  "author": "PulsarOS",
+  "icon": "icon.svg",
+  "sdkVersion": "1.0.0",
+  "ui": {
+    "entry": "ui/index.html",
+    "window": {
+      "width": 960,
+      "height": 640,
+      "minWidth": 520,
+      "minHeight": 380,
+      "resizable": true
+    }
+  },
+  "script": {
+    "bundle": "scripts/main.json",
+    "source": "scripts/main.puls",
+    "handlers": [
+      {
+        "name": "listSorted",
+        "mode": "rpc",
+        "description": "List and sort entries in a directory"
+      },
+      {
+        "name": "watchChanges",
+        "mode": "service",
+        "description": "Emit change summaries"
+      }
+    ]
+  },
+  "permissions": {
+    "scopes": [
+      "fs.read",
+      "fs.write",
+      "kv",
+      "events",
+      "window"
+    ]
+  }
+}
+```
+
+---
+
+# PulsarScript Benchmarks & Reproduction Methodology
+
+All performance numbers published on the PulsarScript website come from **`vm/bench_test.go`** and are recorded in **`docs/benchmarks-baseline.json`** (machine-readable at `/schemas/benchmarks.json`).
+
+---
+
+## 1. Baseline Environment
+
+- **Recorded**: `2026-11-24`
+- **Hardware / OS**: `darwin/arm64` — **Apple M1 Pro**
+- **SPEC / Bytecode baseline**: `SPEC v1.0`, `vm/bench_test.go` (originally recorded at runtime v1.2.0 / Bytecode v3; Go VM CoW persistence and dispatch path unchanged in v1.3.0 / Bytecode v4)
+- **Go toolchain**: Go 1.24+ (`vm/go.mod`)
+- **Compiler**: `bun run ../compile.ts -s` (invoked automatically by `compileSourceForBench` in `vm/bench_test.go`)
+
+---
+
+## 2. How to Reproduce Locally
+
+Run the Go VM benchmark suite with memory allocation tracking:
+
+```bash
+cd vm && go test -bench=. -benchmem -benchtime=200ms ./...
+```
+
+Verify the RPC budget enforcement tests (`TestRPCBudgetBenchmarks`, validating 12k/20k array builds, 10k object builds, 50k string indexing, and 200-entry directory sorting inside `RPCVMConfig()`'s 250,000-step / 1,500 ms / 16 MiB cage):
+
+```bash
+cd vm && go test -v -run TestRPCBudgetBenchmarks ./...
+```
+
+Run the full dual-runtime conformance suite (TypeScript interpreter, Go VM, and Go WASM VM):
+
+```bash
+bun run conformance -- --require-vm --require-wasm
+```
+
+---
+
+## 3. Baseline Results (`docs/benchmarks-baseline.json`)
+
+| Benchmark | `ns/op` | Measured Time | `B/op` | `allocs/op` | Notes / Target |
+| --- | --- | --- | --- | --- | --- |
+| `BenchmarkHandlerDispatch` | `202.8` | `201.3–202.8 ns/op` | `0 B/op` | `0` | Zero-alloc hot RPC closure dispatch |
+| `BenchmarkFileManagerListSort` | `526,301` | `~0.51–0.53 ms` | `164,091 B/op` | `433` | `133.4` steps/entry (target: `<= 140` steps/entry for 200 entries) |
+| `BenchmarkArrayBuild20k` | `11,392,246` | `~10.72–11.39 ms` | `19,844,034 B/op` | `60,033` | Down from ~2,200 ms pre-v1.0 quadratic whole-array copies |
+| `BenchmarkObjectBuild10k` | `6,365,786` | `~6.09–6.37 ms` | `9,349,208 B/op` | `30,084` | Down from ~2,900 ms pre-v1.0 quadratic whole-object copies |
+| `BenchmarkStringWalk50k` | `10,668,984` | `~10.09–10.67 ms` | `70,480 B/op` | `14` | Sequential UTF-8 code-point indexing via O(1) cursor cache |
+| `BenchmarkFib20` | `2,448,244` | `~2.45–2.47 ms` | `15,824 B/op` | `9` | 21,891 recursive frames inside 256-frame call depth |
+| `BenchmarkTightLoop10k` | `1,583,921` | `~1.57–1.58 ms` | `12,048 B/op` | `8` | Interpreter loop throughput across 10,000 iterations |
+| `BenchmarkStringBuild` | `287,471` | `~248–287 µs` | `542,325 B/op` | `1,007` | 1,000 string concatenations with byte-cap accounting |
+
+---
+
+## 4. Why Copy-on-Write (CoW) Matters
+
+Under D15 value-snapshot semantics, assigning `var snapshot = obj;` guarantees `snapshot` cannot observe later writes to `obj`. Before v1.0, mutating an array or object cloned the entire backing slice/map on every indexed write (`O(N)` per write, `O(N^2)` in a loop of length `N`).
+
+The Go VM (`vm/cow.go`) replaces eager full clones with Conchon–Filliâtre Copy-on-Write persistent handles (`pArray` and `pObject`):
+- Unshared linear updates (`a[len(a)] = v`, `o[k] = v`) mutate the unique handle in place in `O(1)` amortized time.
+- When a prior snapshot shares the handle, the diff trail records the single changed slot/key so both snapshots remain isolated without copying the whole container.
+- All CoW updates remain fully bounded by `MaxCollectionLen`, `MaxHeapCount`, and `MaxMemoryBytes`.
+
+---
+
+# PulsarScript Verified Examples
+
+Compiled showcase programs and CI-verified conformance examples from `tests/conformance/`.
+
+## Showcase Programs
+
+### Closures & Upvalues
+
+First-class functions capture enclosing locals as Lua-style shared upvalues compiled to OP_CLOSURE, OP_GET_UPVALUE, OP_SET_UPVALUE, and OP_CLOSE_UPVALUE.
+
+```puls
+function makeCounter(start, step) {
+  var value = start;
+  return function() {
+    var current = value;
+    value += step;
+    return current;
+  };
+}
+
+var nextId = makeCounter(100, 10);
+var ids = arrayMap([0, 0, 0], function(_) {
+  return nextId();
+});
+
+print("ids: " + jsonStringify(ids));
+print("type: " + typeOf(nextId) + " -> " + string(nextId));
+```
+
+Output:
+
+```text
+ids: [100,110,120]
+type: function -> <fn anonymous>
+```
+
+### Function Decorators & Custom Libraries
+
+Built-in @handler/@on/@deprecated, the "pulsar:decorators" stdlib, and pure PulsarScript decorator libraries using ...args and callApply.
+
+```puls
+import { memoize, createDecorator, compose } from "pulsar:decorators";
+
+const withTag = createDecorator(function(...opts) {
+  var tag = len(opts) >= 1 && opts[0] != nil ? opts[0] : "app";
+  return function(fn, ctx) {
+    return function(...args) {
+      return `[${tag}:${ctx.name}] ` + string(callApply(fn, args));
+    };
+  };
+});
+
+function doubleResult(fn) {
+  return function(...args) {
+    return callApply(fn, args) * 2;
+  };
+}
+
+@memoize(16)
+function fib(n) {
+  return n <= 2 ? 1 : fib(n - 1) + fib(n - 2);
+}
+
+@handler("calc.score")
+@compose(withTag("rpc"), doubleResult)
+function sumAll(...nums) {
+  return arrayReduce(nums, function(acc, x) { return acc + x; }, 0);
+}
+
+print("fib(10): " + string(fib(10)));
+print(sumAll(2, 3, 5));
+```
+
+Output:
+
+```text
+fib(10): 55
+[rpc:sumAll] 20
+handlers: calc.score
+```
+
+### Copy-on-Write Value Semantics (D15)
+
+Every assignment copies by value semantics, while Copy-on-Write structural sharing makes 20,000 array appends and 10,000 object key writes run in milliseconds.
+
+```puls
+var base = { tags: ["rpc", "sandbox"], count: 1 };
+var snapshot = base; // Independent snapshot under D15
+
+// Nested index assignment compiles cleanly in v1.2
+base.tags[len(base.tags)] = "cow";
+base.count = 42;
+base.removed = true;
+base = objDelete(base, "removed");
+
+print("snapshot: " + jsonStringify(snapshot));
+print("updated:  " + jsonStringify(base));
+```
+
+Output:
+
+```text
+snapshot: {"count":1,"tags":["rpc","sandbox"]}
+updated:  {"count":42,"tags":["rpc","sandbox","cow"]}
+```
+
+### Escapes, Templates & String Ordering
+
+Full Unicode escapes (\u{...}), nested template literals, and lexicographic code-point ordering (<, <=, >, >=) work out of the box.
+
+```puls
+var files = ["zeta.puls", "alpha.puls", "beta.puls"];
+var ordered = arraySort(files);
+
+var lines = arrayMap(ordered, function(name) {
+  var badge = name < "gamma" ? "core" : "tail";
+  return `• ${padEnd(name, 11)} [${badge}]`;
+});
+
+print(arrayJoin(lines, "\n"));
+print("alpha < beta? " + string("alpha" < "beta"));
+```
+
+Output:
+
+```text
+• alpha.puls  [core]
+• beta.puls   [core]
+• zeta.puls   [tail]
+alpha < beta? true
+```
+
+### JSON, Dates & Pragmatic Syntax
+
+Block comments /* ... */, ternary ?:, hex 0x..., scientific 1e3, canonical sorted-key JSON, and UTC date helpers share strict Go VM parity.
+
+```puls
+/* Parse, annotate, and format deterministically */
+var hexPort = 0x1055;
+var budgetMs = 1.5e3;
+var payload = jsonParse("{\"z\":true,\"a\":42}");
+
+var mode = budgetMs <= 1500 ? "rpc" : "service";
+var ts = dateParse("2026-11-23T20:00:00Z");
+var out = objMerge(payload, {
+  mode: mode,
+  port: hexPort,
+  day: dateFormat(ts, "YYYY-MM-DD")
+});
+
+print(jsonStringify(out));
+```
+
+Output:
+
+```text
+{"a":42,"day":"2026-11-23","mode":"rpc","port":4181,"z":true}
+```
+
+### Capability-Gated Host Calls (fs + kv + events)
+
+Every host call is typed in hostapi.json and checked at runtime against granted manifest capabilities. Try toggling fs.read or kv off above!
+
+```puls
+// Read sandboxed files & state via capability gates
+var files = fsList("/docs");
+var names = arrayMap(files, function(e) { return e.name; });
+var sorted = arraySort(names);
+
+kvSet("lastDir", "/docs");
+emitEvent({ action: "listed", count: len(sorted) });
+
+print("docs: " + jsonStringify(sorted));
+print("kv.theme: " + string(kvGet("theme")));
+```
+
+Output:
+
+```text
+docs: ["assets","notes.md","spec.md","todo.txt"]
+kv.theme: pulsar-dark
+emitted: {"action":"listed","count":4}
+```
+
+### Uncatchable Step & Memory Budgets
+
+Runaway loops and allocation bombs hit MemoryLimitError or BudgetError cleanly—and try/catch can never intercept or outlive a budget violation.
+
+```puls
+// Even try/catch cannot escape a hard budget cap
+try {
+  var blob = "pulsar-";
+  for (var i = 0; i < 40; i += 1) {
+    blob = blob + blob;
+  }
+  print("unexpected length: " + string(len(blob)));
+} catch (err) {
+  print("caught in script: " + err.message);
+}
+```
+
+Output:
+
+```text
+[uncatchable Error] memory limit exceeded: string length 458752 exceeds limit of 262144 bytes
+```
+
+### Linked Modules & File Manager RPC
+
+import/export modules link at build time into a single portable Bytecode v4 bundle with unified source maps across files (examples/file-manager-reference.puls).
+
+```puls
+// Reference File Manager Pro script (LANG-13):
+// - RPC handlers with cursor pagination for UI operations ("listSorted", "planRename", "applyRenamePage")
+// - Service watcher using on("fs.change", ...) and emit("watcher.summary", ...)
+
+import { sortEntries, planBatchRename, summarizeChanges } from "./file-manager-utils.puls";
+
+var watcherQueue = [];
+
+registerHandler("listSorted", function(path, by, asc) {
+  var raw = fsList(path);
+  return sortEntries(raw, by, asc);
+});
+
+registerHandler("planRename", function(dirPath, findStr, replaceStr, prefix) {
+  var raw = fsList(dirPath);
+  var all = planBatchRename(dirPath, raw, findStr, replaceStr, prefix);
+  return arrayFilter(all, function(item) { return item.changed; });
+});
+
+registerHandler("applyRenamePage", function(plan, cursor, pageSize) {
+  var total = len(plan);
+  var start = cursor < 0 ? 0 : cursor;
+  var end = start + pageSize;
+  if (end > total) end = total;
+  var slice = arraySlice(plan, start, end);
+  var moved = 0;
+  for (var item of slice) {
+    if (fsRename(item.from, item.to)) {
+      moved = moved + 1;
+    }
+  }
+  return {
+    moved: moved,
+    nextCursor: end,
+    done: end >= total
+  };
+});
+
+on("fs.change", function(ev) {
+  watcherQueue[len(watcherQueue)] = ev;
+  if (ev.flush || len(watcherQueue) >= 4) {
+    var summary = summarizeChanges(watcherQueue);
+    watcherQueue = [];
+    emit("watcher.summary", summary);
+  }
+});
+```
+
+Output:
+
+```text
+handlers: listSorted, planRename, applyRenamePage
+listSorted(3 entries) -> [{isDir: true, name: "assets", size: 0}, {isDir: false, name: "notes.md", size: 1420}, {isDir: false, name: "spec.md", size: 512}, {isDir: false, name: "todo.txt", size: 256}]
+applyRenamePage(cursor=0, size=2) -> {done: false, moved: 2, nextCursor: 2}
+```
+
+## Verified Conformance Examples
+
+### Arithmetic (`tests/conformance/basics/arithmetic.puls`)
+
+```puls
+print(1 + 2);
+print(10 - 4);
+print(6 * 7);
+print(9 / 3);
+```
+
+Expected output:
+
+```text
+3
+6
+42
+3
+```
+
+### Comments (`tests/conformance/basics/comments.puls`)
+
+```puls
+// a line comment
+print(1); // trailing
+// print(2);
+```
+
+Expected output:
+
+```text
+1
+```
+
+### Comparison (`tests/conformance/basics/comparison.puls`)
+
+```puls
+print(1 < 2);
+print(2 <= 2);
+print(3 > 4);
+print(4 >= 5);
+```
+
+Expected output:
+
+```text
+true
+true
+false
+false
+```
+
+### Anonymous Basic (`tests/conformance/closures/anonymous_basic.puls`)
+
+```puls
+var add = function(a, b) { return a + b; };
+print(add(3, 4));
+```
+
+Expected output:
+
+```text
+7
+```
+
+### Capture Read Write (`tests/conformance/closures/capture_read_write.puls`)
+
+```puls
+function make() {
+  var n = 10;
+  function inc(d) {
+    n = n + d;
+    return n;
+  }
+  return [inc, function() { return n; }];
+}
+var pair = make();
+print(pair[1]());
+print(pair[0](5));
+print(pair[1]());
+```
+
+Expected output:
+
+```text
+10
+15
+15
+```
+
+### Captured Collection Value Semantics (`tests/conformance/closures/captured_collection_value_semantics.puls`)
+
+```puls
+function test() {
+  var orig = {items: [1, 2]};
+  var snap = orig;
+  var mutate = function() { orig.items[0] = 99; };
+  mutate();
+  return [orig.items[0], snap.items[0]];
+}
+print(test());
+```
+
+Expected output:
+
+```text
+[99, 1]
+```
+
+### Assert Basic (`tests/conformance/decorators/assert_basic.puls`)
+
+```puls
+print(assert(42));
+print(assert("ok", "should pass"));
+print(assert(0, "zero is truthy"));
+
+try {
+  assert(false);
+} catch (e) {
+  print(e.kind);
+}
+
+try {
+  assert(nil, "custom fail");
+} catch (e) {
+  print(e.kind);
+}
+```
+
+Expected output:
+
+```text
+42
+ok
+0
+runtime
+runtime
+```
+
+### Builtin Deprecated Noop (`tests/conformance/decorators/builtin_deprecated_noop.puls`)
+
+```puls
+@deprecated
+function oldOne(x) {
+  return x + 1;
+}
+
+@deprecated("use newTwo instead")
+function oldTwo(x) {
+  return x * 2;
+}
+
+print(oldOne(4));
+print(oldTwo(4));
+```
+
+Expected output:
+
+```text
+5
+8
+```
+
+### Builtin Handler And On (`tests/conformance/decorators/builtin_handler_and_on.puls`)
+
+```puls
+@handler
+function echo(x) {
+  return x;
+}
+
+@handler("customEcho")
+function echoTwo(a, b) {
+  return a + ":" + b;
+}
+
+@on("fs.change")
+function onChange(evt) {
+  return evt;
+}
+
+print(echo("hi"));
+print(echoTwo("a", "b"));
+print(onChange("ok"));
+```
+
+Expected output:
+
+```text
+hi
+a:b
+ok
+```
+
+### Bare Return (`tests/conformance/functions/bare_return.puls`)
+
+```puls
+function f() { return; }
+print(f());
+```
+
+Expected output:
+
+```text
+nil
+```
+
+### Call And Return (`tests/conformance/functions/call_and_return.puls`)
+
+```puls
+function add(a, b) { return a + b; }
+print(add(2, 3));
+```
+
+Expected output:
+
+```text
+5
+```
+
+### Call Before Declaration (`tests/conformance/functions/call_before_declaration.puls`)
+
+```puls
+print(later(2));
+function later(x) { return x * 10; }
+```
+
+Expected output:
+
+```text
+20
+```
+
+### Cow Array Aliasing (`tests/conformance/arrays/cow_array_aliasing.puls`)
+
+```puls
+// Value semantics with CoW backing: aliases remain isolated across appends, overwrites, and ping-pong.
+function testCoW() {
+  var a = [1, 2, 3];
+  var b = a;
+  b[0] = 99;
+  b[len(b)] = 4;
+  var c = a;
+  c[len(c)] = 10;
+  print(a);
+  print(b);
+  print(c);
+
+  // Ping-pong reads and writes between two branches.
+  var x = [0];
+  var y = x;
+  for (var i = 1; i <= 5; i += 1) {
+    x[0] = i;
+    y[0] = -i;
+  }
+  print(x[0]);
+  print(y[0]);
+
+  // Self-containment.
+  var orig = [1, 2];
+  var s = orig;
+  s[0] = s;
+  print(s);
+  print(orig);
+}
+testCoW();
+```
+
+Expected output:
+
+```text
+[1, 2, 3]
+[99, 2, 3, 4]
+[1, 2, 3, 10]
+5
+-5
+[[1, 2], 2]
+[1, 2]
+```
+
+### Cow Array Build 2000 (`tests/conformance/arrays/cow_array_build_2000.puls`)
+
+```puls
+// Building a 2,000-element array via a[len(a)] = i inside a function (CoW + no SET_LOCAL stack leak).
+function build(n) {
+  var a = [];
+  for (var i = 0; i < n; i += 1) {
+    a[len(a)] = i;
+  }
+  return a;
+}
+var res = build(2000);
+print(len(res));
+print(res[0]);
+print(res[1999]);
+```
+
+Expected output:
+
+```text
+2000
+0
+1999
+```
+
+### Empty (`tests/conformance/arrays/empty.puls`)
+
+```puls
+var a = [];
+print(arrayLen(a));
+```
+
+Expected output:
+
+```text
+0
+```
+
+### Cow Object Aliasing And Scale (`tests/conformance/objects/cow_object_aliasing_and_scale.puls`)
+
+```puls
+// Object value semantics with CoW backing and 1,500-key construction.
+var o = {a: 1, b: 2};
+var snap = o;
+o.c = 3;
+o.a = 99;
+print(snap);
+print(o);
+
+function buildObj(n) {
+  var m = {};
+  for (var i = 0; i < n; i += 1) {
+    m["k" + i] = i;
+  }
+  return m;
+}
+var big = buildObj(1500);
+print(len(objKeys(big)));
+print(objGet(big, "k0"));
+print(objGet(big, "k1499"));
+```
+
+Expected output:
+
+```text
+{a: 1, b: 2}
+{a: 99, b: 2, c: 3}
+1500
+0
+1499
+```
+
+### Has Keys (`tests/conformance/objects/has_keys.puls`)
+
+```puls
+var o = {a: 1, b: 2};
+print(objHas(o, "a"));
+print(objHas(o, "z"));
+print(arrayLen(objKeys(o)));
+```
+
+Expected output:
+
+```text
+true
+false
+2
+```
+
+### Literal Get (`tests/conformance/objects/literal_get.puls`)
+
+```puls
+var o = {name: "pulsar", version: 6};
+print(objGet(o, "name"));
+print(objGet(o, "version"));
+```
+
+Expected output:
+
+```text
+pulsar
+6
+```
+
+### Escapes Basic (`tests/conformance/strings/escapes_basic.puls`)
+
+```puls
+var s = "a\nb\tc\\d\"e";
+print(s);
+print(len("a\rb") == 3);
+print(substr("a\rb", 1, 1) == "\r");
+```
+
+Expected output:
+
+```text
+a
+b	c\d"e
+true
+true
+```
+
+### Escapes Empty And Quotes (`tests/conformance/strings/escapes_empty_and_quotes.puls`)
+
+```puls
+print(len(""));
+print(len("\""));
+print("\"");
+print("\\");
+```
+
+Expected output:
+
+```text
+0
+1
+"
+\
+```
+
+### Escapes In Object Keys (`tests/conformance/strings/escapes_in_object_keys.puls`)
+
+```puls
+var o = {"a\nb": 1, "\u{41}": 2, "\"q\"": 3};
+print(o["a\nb"]);
+print(o.A);
+print(o["\"q\""]);
+print(objKeys(o));
+```
+
+Expected output:
+
+```text
+1
+2
+3
+["\"q\"", "A", "a\nb"]
+```
+
+### Array Filter Basic (`tests/conformance/stdlib/array_filter_basic.puls`)
+
+```puls
+var src = [1, 2, 3, 4, 5, 6];
+var evens = arrayFilter(src, function(x) { return x % 2 == 0; });
+print(evens);
+print(arrayFilter([], function(x) { return true; }));
+```
+
+Expected output:
+
+```text
+[2, 4, 6]
+[]
+```
+
+### Array Find Basic (`tests/conformance/stdlib/array_find_basic.puls`)
+
+```puls
+var xs = [{id: 1, v: "a"}, {id: 2, v: "b"}, {id: 3, v: "c"}];
+print(arrayFind(xs, function(x) { return x.id == 2; }));
+print(arrayFind(xs, function(x) { return x.id == 99; }));
+```
+
+Expected output:
+
+```text
+{id: 2, v: "b"}
+nil
+```
+
+### Array Hof Callback Error Caught (`tests/conformance/stdlib/array_hof_callback_error_caught.puls`)
+
+```puls
+function blowUp(x) {
+  if (x == 2) return 1 / 0;
+  return x * 10;
+}
+function run() {
+  return arrayMap([1, 2, 3], blowUp);
+}
+try {
+  run();
+} catch (e) {
+  print(e.kind);
+  print(len(e.stack) >= 2);
+  var s = arrayJoin(e.stack, "|");
+  print(indexOf(s, "blowUp") >= 0);
+  print(indexOf(s, "run") >= 0);
+}
+var safe = arrayMap([1, 0, 2], function(x) {
+  try { return 10 / x; } catch (e) { return -1; }
+});
+print(safe);
+```
+
+Expected output:
+
+```text
+runtime
+true
+true
+true
+[10, -1, 5]
+```
+
+### Empty Backticks (`tests/conformance/templates/empty_backticks.puls`)
+
+```puls
+print(len(``));
+print(`[${""}]`);
+```
+
+Expected output:
+
+```text
+0
+[]
+```
+
+### Interpolation Basic (`tests/conformance/templates/interpolation_basic.puls`)
+
+```puls
+var a = 1 + 2;
+var who = "Ada";
+print(`sum=${a}, who=${who}`);
+```
+
+Expected output:
+
+```text
+sum=3, who=Ada
+```
+
+### Interpolation Closure Call (`tests/conformance/templates/interpolation_closure_call.puls`)
+
+```puls
+print(`fn=${(function(x) { return x + 1; })(9)}`);
+```
+
+Expected output:
+
+```text
+fn=10
+```
+
+### Else If Chain (`tests/conformance/control/else_if_chain.puls`)
+
+```puls
+var n = 5;
+if (n < 0) { print("neg"); } else if (n == 0) { print("zero"); } else if (n < 10) { print("small"); } else { print("big"); }
+```
+
+Expected output:
+
+```text
+small
+```
+
+### For Loop (`tests/conformance/control/for_loop.puls`)
+
+```puls
+for (var i = 0; i < 3; i = i + 1) {
+  print(i);
+}
+```
+
+Expected output:
+
+```text
+0
+1
+2
+```
+
+### For Loop Scope (`tests/conformance/control/for_loop_scope.puls`)
+
+```puls
+var i = 100;
+for (var i = 0; i < 2; i = i + 1) { }
+print(i);
+```
+
+Expected output:
+
+```text
+100
+```
+
+### Break From Nested Blocks (`tests/conformance/loops/break_from_nested_blocks.puls`)
+
+```puls
+// break and continue leave blocks that declare locals.
+var out = "";
+for (var i = 0; i < 5; i += 1) {
+  var tag = "i" + i;
+  if (i == 1) { var skip = true; continue; }
+  if (i == 3) { var stop = true; break; }
+  out += tag;
+}
+print(out);
+var after = "ok";
+print(after);
+```
+
+Expected output:
+
+```text
+i0i2
+ok
+```
+
+### Break Inner Only (`tests/conformance/loops/break_inner_only.puls`)
+
+```puls
+// break in a nested loop leaves only that loop.
+var pairs = 0;
+for (var i = 0; i < 3; i += 1) {
+  for (var j = 0; j < 3; j += 1) {
+    if (j == 1) { break; }
+    pairs += 1;
+  }
+}
+print(pairs);
+```
+
+Expected output:
+
+```text
+3
+```
+
+### Break Out Of Try (`tests/conformance/loops/break_out_of_try.puls`)
+
+```puls
+// break inside try leaves the try block without a stale handler.
+var n = 0;
+while (true) {
+  n += 1;
+  try { if (n == 2) { break; } } catch (e) { print("unexpected"); }
+}
+try { print(1 % 0); } catch (e) { print("handled " + n); }
+```
+
+Expected output:
+
+```text
+handled 2
+```
+
+### Emit Without Payload (`tests/conformance/events/emit_without_payload.puls`)
+
+```puls
+print(emit("ping"));
+```
+
+Expected output:
+
+```text
+nil
+```
+
+### On And Emit Basic (`tests/conformance/events/on_and_emit_basic.puls`)
+
+```puls
+var n = 0;
+on("tick", function(p) {
+  n = n + 1;
+});
+print(emit("ready", {ok: true}));
+print(n);
+```
+
+Expected output:
+
+```text
+nil
+0
+```
+
+### Sleep Negative Error (`tests/conformance/events/sleep_negative_error.puls`)
+
+```puls
+try {
+  sleep(-5);
+} catch (e) {
+  print(e.kind);
+}
+try {
+  sleep(sqrt(-1));
+} catch (e) {
+  print(e.kind);
+}
+```
+
+Expected output:
+
+```text
+runtime
+runtime
+```
+
+### Compound Assignment (`tests/conformance/operators/compound_assignment.puls`)
+
+```puls
+// x op= e is x = x op e for + - * / %.
+var x = 10;
+x += 5; x -= 3; x *= 2; x /= 4; x %= 4;
+print(x);
+var s = "a";
+s += "b";
+print(s);
+```
+
+Expected output:
+
+```text
+2
+ab
+```
+
+### Compound On Element (`tests/conformance/operators/compound_on_element.puls`)
+
+```puls
+// Compound assignment works on elements and properties.
+var a = [1, 2];
+a[1] *= 10;
+var o = {n: 1};
+o.n += 1;
+print(a);
+print(o.n);
+```
+
+Expected output:
+
+```text
+[1, 20]
+2
+```
+
+### Modulo (`tests/conformance/operators/modulo.puls`)
+
+```puls
+// % is the remainder, with the sign of the dividend.
+print(7 % 3);
+print(-7 % 3);
+print(7.5 % 2);
+```
+
+Expected output:
+
+```text
+1
+-1
+1.5
+```

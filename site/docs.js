@@ -81,8 +81,19 @@
     window.location.href = "./index.html#playground";
   }
 
+  function sanitizeHref(href) {
+    var trimmed = String(href || "").trim();
+    if (/^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(trimmed)) {
+      return escapeHtml(trimmed);
+    }
+    return "#";
+  }
+
   function formatInline(text) {
     var html = escapeHtml(text);
+    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, function (_m, label, url) {
+      return '<a href="' + sanitizeHref(url) + '">' + label + "</a>";
+    });
     html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
     html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     return html;
@@ -460,6 +471,22 @@
     });
   }
 
+  function hydrateMarkdownSection(elementId, markdown, allowStudio, studioTitle) {
+    var el = document.getElementById(elementId);
+    if (!el) return;
+    if (markdown) {
+      el.innerHTML = renderMarkdown(markdown, allowStudio);
+    }
+    if (allowStudio) {
+      el.querySelectorAll("[data-open-studio]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var code = decodeURIComponent(btn.getAttribute("data-open-studio") || "");
+          openInStudio(code, studioTitle);
+        });
+      });
+    }
+  }
+
   function boot() {
     initThemeToggle();
 
@@ -481,35 +508,17 @@
       ].join("");
     }
 
-    var guideBody = document.getElementById("docs-guide-body");
-    if (guideBody) {
-      guideBody.innerHTML = renderMarkdown(data.guideMarkdown, true);
-      guideBody.querySelectorAll("[data-open-studio]").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          var code = decodeURIComponent(btn.getAttribute("data-open-studio") || "");
-          openInStudio(code, "First-App Snippet");
-        });
-      });
-    }
-
-    var decoratorsBody = document.getElementById("docs-decorators-body");
-    if (decoratorsBody && data.decoratorsGuideMarkdown) {
-      decoratorsBody.innerHTML = renderMarkdown(data.decoratorsGuideMarkdown, true);
-      decoratorsBody.querySelectorAll("[data-open-studio]").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          var code = decodeURIComponent(btn.getAttribute("data-open-studio") || "");
-          openInStudio(code, "Decorators Guide Snippet");
-        });
-      });
-    }
+    hydrateMarkdownSection("docs-guide-body", data.guideMarkdown, true, "First-App Snippet");
+    hydrateMarkdownSection("docs-quick-ref-body", data.quickRefMarkdown, true, "Quick Reference Snippet");
+    hydrateMarkdownSection("docs-decorators-body", data.decoratorsGuideMarkdown, true, "Decorators Guide Snippet");
+    hydrateMarkdownSection("docs-ai-guide-body", data.aiGuideMarkdown, true, "AI Guide Snippet");
+    hydrateMarkdownSection("docs-security-body", data.securityMarkdown, true, "Security Example");
+    hydrateMarkdownSection("docs-errors-body", data.errorsMarkdown, true, "Error Handling Example");
+    hydrateMarkdownSection("docs-benchmarks-body", data.benchmarksMarkdown, false, "Benchmarks");
+    hydrateMarkdownSection("docs-spec-body", data.specMarkdown, false, "SPEC");
 
     renderSdkAndTooling(data);
     renderManifestSection(data);
-
-    var specBody = document.getElementById("docs-spec-body");
-    if (specBody) {
-      specBody.innerHTML = renderMarkdown(data.specMarkdown, false);
-    }
 
     var searchInput = document.getElementById("docs-global-search");
     var searchMeta = document.getElementById("docs-search-meta");

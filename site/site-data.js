@@ -4,6 +4,14 @@ globalThis.PULSARSCRIPT_SITE_DATA = {
     "version": "1.3.0",
     "specVersion": "1.0",
     "bytecodeVersion": 4,
+    "supportedBytecodeVersions": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "manifestSchemaVersion": "1.0",
     "opcodeCount": 53,
     "totalFunctions": 100,
     "coreFunctions": 80,

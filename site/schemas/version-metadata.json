@@ -1,0 +1,41 @@
+{
+  "name": "pulsarscript",
+  "languageVersion": "1.3.0",
+  "specVersion": "1.0",
+  "bytecodeFormat": "pulsarscript-bytecode",
+  "bytecodeVersion": 4,
+  "supportedBytecodeVersions": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "opcodeCount": 53,
+  "manifestSchemaId": "https://pulsaros.dev/schemas/app_manifest.schema.json",
+  "manifestSchemaVersion": "1.0",
+  "sdkProtocolVersion": "1.0.0",
+  "totalFunctions": 100,
+  "coreFunctions": 80,
+  "hostFunctions": 20,
+  "capabilities": [
+    "kv",
+    "fs.read",
+    "fs.write",
+    "events",
+    "window",
+    "ipc"
+  ],
+  "manifestScopes": [
+    "fs.read",
+    "fs.write",
+    "fs.user",
+    "kv",
+    "events",
+    "window",
+    "ipc"
+  ],
+  "conformanceCount": 312,
+  "repository": "https://github.com/PulsarDynamics/pulsarscript",
+  "goModule": "github.com/PulsarDynamics/pulsarscript/vm"
+}

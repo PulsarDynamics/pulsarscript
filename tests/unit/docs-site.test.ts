@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { withHeader } from "../../Bytecode";
+import { BYTECODE_FORMAT, BYTECODE_VERSION, Opcode, withHeader } from "../../Bytecode";
+import { HOST_FUNCTIONS } from "../../HostApi";
+import { handleSiteRequest } from "../../site/serve";
 import { BytecodeCompiler } from "../../BytecodeCompiler";
 import { Interpreter } from "../../Interpreter";
 import { linkModule } from "../../Linker";
@@ -321,6 +323,170 @@ describe("Generated docs site and First-App Guide (DX-06)", () => {
       }
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("zero broken local hrefs across site/index.html and site/docs.html via site/serve.ts", async () => {
+    const htmlFiles = ["site/index.html", "site/docs.html"];
+    const hrefRe = /\bhref="([^"]+)"/g;
+
+    for (const file of htmlFiles) {
+      const html = readFileSync(resolve(file), "utf8");
+      expect(html).not.toContain('href="../');
+      let match: RegExpExecArray | null;
+      const checked = new Set<string>();
+      while ((match = hrefRe.exec(html)) !== null) {
+        const rawHref = match[1].trim();
+        if (
+          !rawHref ||
+          rawHref.startsWith("#") ||
+          rawHref.startsWith("http://") ||
+          rawHref.startsWith("https://") ||
+          rawHref.startsWith("mailto:")
+        ) {
+          continue;
+        }
+        const pathOnly = rawHref.split("#")[0].replace(/^\.\//, "/");
+        const pathname = pathOnly.startsWith("/") ? pathOnly : `/${pathOnly}`;
+        if (checked.has(pathname)) continue;
+        checked.add(pathname);
+
+        const res = await handleSiteRequest(new Request(`https://pulsarscript.pulsarsoftwares.com${pathname}`));
+        expect(res.status).toBe(200);
+        const body = await res.text();
+        expect(body.length).toBeGreaterThan(0);
+      }
+      expect(checked.size).toBeGreaterThan(5);
+    }
+  });
+
+  test("agent, docs, and schema HTTP routes return 200 with proper Content-Type and block path traversal", async () => {
+    const expectedRoutes: [string, string][] = [
+      ["/", "text/html"],
+      ["/docs", "text/html"],
+      ["/docs/", "text/html"],
+      ["/SPEC.md", "text/markdown"],
+      ["/QUICK_REFERENCE.md", "text/markdown"],
+      ["/docs/spec", "text/markdown"],
+      ["/docs/spec.md", "text/markdown"],
+      ["/docs/stdlib", "text/markdown"],
+      ["/docs/host-api", "text/markdown"],
+      ["/docs/manifest", "text/markdown"],
+      ["/docs/examples", "text/markdown"],
+      ["/docs/security", "text/markdown"],
+      ["/docs/errors", "text/markdown"],
+      ["/docs/ai-guide", "text/markdown"],
+      ["/docs/first-app", "text/markdown"],
+      ["/docs/decorators", "text/markdown"],
+      ["/docs/benchmarks", "text/markdown"],
+      ["/docs/quick-reference", "text/markdown"],
+      ["/llms.txt", "text/plain"],
+      ["/llms-full.txt", "text/plain"],
+      ["/robots.txt", "text/plain"],
+      ["/sitemap.xml", "application/xml"],
+      ["/schemas/version-metadata.json", "application/json"],
+      ["/schemas/hostapi.json", "application/json"],
+      ["/schemas/stdlib.json", "application/json"],
+      ["/schemas/app-manifest.schema.json", "application/json"],
+      ["/schemas/bytecode-opcodes.json", "application/json"],
+      ["/schemas/runtime-limits.json", "application/json"],
+      ["/schemas/conformance-examples.json", "application/json"],
+      ["/schemas/benchmarks.json", "application/json"],
+    ];
+
+    for (const [route, mimePrefix] of expectedRoutes) {
+      const res = await handleSiteRequest(new Request(`https://pulsarscript.pulsarsoftwares.com${route}`));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toContain(mimePrefix);
+      const body = await res.text();
+      expect(body.length).toBeGreaterThan(20);
+    }
+
+    const traversal = await handleSiteRequest(new Request("https://pulsarscript.pulsarsoftwares.com/../package.json"));
+    expect([403, 404]).toContain(traversal.status);
+
+    const encodedTraversal = await handleSiteRequest(
+      new Request("https://pulsarscript.pulsarsoftwares.com/%2e%2e/package.json"),
+    );
+    expect([403, 404]).toContain(encodedTraversal.status);
+  });
+
+  test("static HTML pre-rendering exposes all 100 functions and full documentation without JavaScript", () => {
+    const indexHtml = readFileSync(resolve("site/index.html"), "utf8");
+    expect(indexHtml).toContain('id="what-is"');
+    expect(indexHtml).toContain('id="security"');
+    expect(indexHtml).toContain("onboarding-steps");
+    expect(indexHtml.match(/<h1\b/g)?.length).toBe(1);
+
+    const tbodyStart = indexHtml.indexOf('<tbody id="api-table-body">');
+    const tbodyEnd = indexHtml.indexOf("</tbody>", tbodyStart);
+    expect(tbodyStart).toBeGreaterThan(-1);
+    const tbodyHtml = indexHtml.slice(tbodyStart, tbodyEnd);
+    for (const fn of HOST_FUNCTIONS) {
+      expect(tbodyHtml).toContain(`${fn.name}(`);
+    }
+
+    const docsHtml = readFileSync(resolve("site/docs.html"), "utf8");
+    expect(docsHtml).not.toContain("Loading generated docs");
+    expect(docsHtml.match(/<h1\b/g)?.length).toBe(1);
+    expect(docsHtml).toContain("ERR_PERMISSION");
+    expect(docsHtml).toContain("VerifyModule");
+    expect(docsHtml).toContain("missing-capability");
+    expect(docsHtml).toContain("D15");
+    expect(docsHtml).toContain("fsList(");
+    expect(docsHtml).toContain("ipcSend(");
+    expect(docsHtml).toContain("BenchmarkHandlerDispatch");
+    expect(docsHtml).toContain("AppManifest");
+    expect(docsHtml).toContain("PulsarScript Language Specification");
+  });
+
+  test("machine-readable schemas, llms.txt, and llms-full.txt match codebase metadata", () => {
+    const versionMeta = JSON.parse(readFileSync(resolve("site/schemas/version-metadata.json"), "utf8"));
+    const opcodesMeta = JSON.parse(readFileSync(resolve("site/schemas/bytecode-opcodes.json"), "utf8"));
+    const limitsMeta = JSON.parse(readFileSync(resolve("site/schemas/runtime-limits.json"), "utf8"));
+    const stdlibMeta = JSON.parse(readFileSync(resolve("site/schemas/stdlib.json"), "utf8"));
+    const hostApiSite = readFileSync(resolve("site/schemas/hostapi.json"), "utf8");
+    const hostApiRepo = readFileSync(resolve("vm/hostapi.json"), "utf8");
+    const manifestSite = readFileSync(resolve("site/schemas/app-manifest.schema.json"), "utf8");
+    const manifestRepo = JSON.parse(readFileSync(resolve("contracts/app_manifest.schema.json"), "utf8"));
+
+    const expectedOpcodeCount = Object.values(Opcode).filter((v) => typeof v === "number").length;
+    expect(versionMeta.languageVersion).toBe(pkg.version);
+    expect(versionMeta.specVersion).toBe("1.0");
+    expect(versionMeta.bytecodeFormat).toBe(BYTECODE_FORMAT);
+    expect(versionMeta.bytecodeVersion).toBe(BYTECODE_VERSION);
+    expect(versionMeta.supportedBytecodeVersions).toEqual([0, 1, 2, 3, 4]);
+    expect(versionMeta.opcodeCount).toBe(expectedOpcodeCount);
+    expect(versionMeta.totalFunctions).toBe(HOST_FUNCTIONS.length);
+
+    expect(opcodesMeta.opcodeCount).toBe(expectedOpcodeCount);
+    expect(opcodesMeta.opcodes.length).toBe(expectedOpcodeCount);
+    expect(limitsMeta.profiles.RPCVMConfig.MaxSteps).toBe(250_000);
+    expect(limitsMeta.profiles.RPCVMConfig.MaxDurationMs).toBe(1500);
+    expect(stdlibMeta.coreFunctionCount).toBe(80);
+    expect(stdlibMeta.decoratorExports.length).toBe(13);
+    expect(hostApiSite.trim()).toBe(hostApiRepo.trim());
+    expect(JSON.parse(manifestSite)).toEqual(manifestRepo);
+
+    const llmsTxt = readFileSync(resolve("site/llms.txt"), "utf8");
+    const llmsFullTxt = readFileSync(resolve("site/llms-full.txt"), "utf8");
+    expect(llmsTxt).toContain("llms-full.txt");
+    expect(llmsTxt).toContain("/schemas/version-metadata.json");
+    expect(llmsTxt).toContain("/docs/ai-guide.md");
+    expect(llmsFullTxt).toContain("AI Coding Agent Guide");
+    expect(llmsFullTxt).toContain("Security & Threat Model");
+    expect(llmsFullTxt).toContain("Error Reference");
+    expect(llmsFullTxt).toContain("PulsarScript Language Specification");
+  });
+
+  test("all puls code blocks in security.md, errors.md, and ai-guide.md format cleanly", () => {
+    for (const relPath of ["docs/security.md", "docs/errors.md", "docs/ai-guide.md"]) {
+      const md = readFileSync(resolve(relPath), "utf8");
+      const blocks = extractMarkdownCodeBlocks(md).filter((b) => b.lang === "puls");
+      expect(blocks.length).toBeGreaterThanOrEqual(1);
+      for (const block of blocks) {
+        expect(() => formatPulsarScript(block.code)).not.toThrow();
+      }
     }
   });
 });

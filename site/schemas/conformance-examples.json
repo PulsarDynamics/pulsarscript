@@ -1,0 +1,353 @@
+[
+  {
+    "id": "basics/arithmetic",
+    "category": "basics",
+    "title": "Arithmetic",
+    "path": "tests/conformance/basics/arithmetic.puls",
+    "code": "print(1 + 2);\nprint(10 - 4);\nprint(6 * 7);\nprint(9 / 3);",
+    "expected": "3\n6\n42\n3",
+    "runnable": true
+  },
+  {
+    "id": "basics/comments",
+    "category": "basics",
+    "title": "Comments",
+    "path": "tests/conformance/basics/comments.puls",
+    "code": "// a line comment\nprint(1); // trailing\n// print(2);",
+    "expected": "1",
+    "runnable": true
+  },
+  {
+    "id": "basics/comparison",
+    "category": "basics",
+    "title": "Comparison",
+    "path": "tests/conformance/basics/comparison.puls",
+    "code": "print(1 < 2);\nprint(2 <= 2);\nprint(3 > 4);\nprint(4 >= 5);",
+    "expected": "true\ntrue\nfalse\nfalse",
+    "runnable": true
+  },
+  {
+    "id": "closures/anonymous_basic",
+    "category": "closures",
+    "title": "Anonymous Basic",
+    "path": "tests/conformance/closures/anonymous_basic.puls",
+    "code": "var add = function(a, b) { return a + b; };\nprint(add(3, 4));",
+    "expected": "7",
+    "runnable": true
+  },
+  {
+    "id": "closures/capture_read_write",
+    "category": "closures",
+    "title": "Capture Read Write",
+    "path": "tests/conformance/closures/capture_read_write.puls",
+    "code": "function make() {\n  var n = 10;\n  function inc(d) {\n    n = n + d;\n    return n;\n  }\n  return [inc, function() { return n; }];\n}\nvar pair = make();\nprint(pair[1]());\nprint(pair[0](5));\nprint(pair[1]());",
+    "expected": "10\n15\n15",
+    "runnable": true
+  },
+  {
+    "id": "closures/captured_collection_value_semantics",
+    "category": "closures",
+    "title": "Captured Collection Value Semantics",
+    "path": "tests/conformance/closures/captured_collection_value_semantics.puls",
+    "code": "function test() {\n  var orig = {items: [1, 2]};\n  var snap = orig;\n  var mutate = function() { orig.items[0] = 99; };\n  mutate();\n  return [orig.items[0], snap.items[0]];\n}\nprint(test());",
+    "expected": "[99, 1]",
+    "runnable": true
+  },
+  {
+    "id": "decorators/assert_basic",
+    "category": "decorators",
+    "title": "Assert Basic",
+    "path": "tests/conformance/decorators/assert_basic.puls",
+    "code": "print(assert(42));\nprint(assert(\"ok\", \"should pass\"));\nprint(assert(0, \"zero is truthy\"));\n\ntry {\n  assert(false);\n} catch (e) {\n  print(e.kind);\n}\n\ntry {\n  assert(nil, \"custom fail\");\n} catch (e) {\n  print(e.kind);\n}",
+    "expected": "42\nok\n0\nruntime\nruntime",
+    "runnable": true
+  },
+  {
+    "id": "decorators/builtin_deprecated_noop",
+    "category": "decorators",
+    "title": "Builtin Deprecated Noop",
+    "path": "tests/conformance/decorators/builtin_deprecated_noop.puls",
+    "code": "@deprecated\nfunction oldOne(x) {\n  return x + 1;\n}\n\n@deprecated(\"use newTwo instead\")\nfunction oldTwo(x) {\n  return x * 2;\n}\n\nprint(oldOne(4));\nprint(oldTwo(4));",
+    "expected": "5\n8",
+    "runnable": true
+  },
+  {
+    "id": "decorators/builtin_handler_and_on",
+    "category": "decorators",
+    "title": "Builtin Handler And On",
+    "path": "tests/conformance/decorators/builtin_handler_and_on.puls",
+    "code": "@handler\nfunction echo(x) {\n  return x;\n}\n\n@handler(\"customEcho\")\nfunction echoTwo(a, b) {\n  return a + \":\" + b;\n}\n\n@on(\"fs.change\")\nfunction onChange(evt) {\n  return evt;\n}\n\nprint(echo(\"hi\"));\nprint(echoTwo(\"a\", \"b\"));\nprint(onChange(\"ok\"));",
+    "expected": "hi\na:b\nok",
+    "runnable": true
+  },
+  {
+    "id": "functions/bare_return",
+    "category": "functions",
+    "title": "Bare Return",
+    "path": "tests/conformance/functions/bare_return.puls",
+    "code": "function f() { return; }\nprint(f());",
+    "expected": "nil",
+    "runnable": true
+  },
+  {
+    "id": "functions/call_and_return",
+    "category": "functions",
+    "title": "Call And Return",
+    "path": "tests/conformance/functions/call_and_return.puls",
+    "code": "function add(a, b) { return a + b; }\nprint(add(2, 3));",
+    "expected": "5",
+    "runnable": true
+  },
+  {
+    "id": "functions/call_before_declaration",
+    "category": "functions",
+    "title": "Call Before Declaration",
+    "path": "tests/conformance/functions/call_before_declaration.puls",
+    "code": "print(later(2));\nfunction later(x) { return x * 10; }",
+    "expected": "20",
+    "runnable": true
+  },
+  {
+    "id": "arrays/cow_array_aliasing",
+    "category": "arrays",
+    "title": "Cow Array Aliasing",
+    "path": "tests/conformance/arrays/cow_array_aliasing.puls",
+    "code": "// Value semantics with CoW backing: aliases remain isolated across appends, overwrites, and ping-pong.\nfunction testCoW() {\n  var a = [1, 2, 3];\n  var b = a;\n  b[0] = 99;\n  b[len(b)] = 4;\n  var c = a;\n  c[len(c)] = 10;\n  print(a);\n  print(b);\n  print(c);\n\n  // Ping-pong reads and writes between two branches.\n  var x = [0];\n  var y = x;\n  for (var i = 1; i <= 5; i += 1) {\n    x[0] = i;\n    y[0] = -i;\n  }\n  print(x[0]);\n  print(y[0]);\n\n  // Self-containment.\n  var orig = [1, 2];\n  var s = orig;\n  s[0] = s;\n  print(s);\n  print(orig);\n}\ntestCoW();",
+    "expected": "[1, 2, 3]\n[99, 2, 3, 4]\n[1, 2, 3, 10]\n5\n-5\n[[1, 2], 2]\n[1, 2]",
+    "runnable": true
+  },
+  {
+    "id": "arrays/cow_array_build_2000",
+    "category": "arrays",
+    "title": "Cow Array Build 2000",
+    "path": "tests/conformance/arrays/cow_array_build_2000.puls",
+    "code": "// Building a 2,000-element array via a[len(a)] = i inside a function (CoW + no SET_LOCAL stack leak).\nfunction build(n) {\n  var a = [];\n  for (var i = 0; i < n; i += 1) {\n    a[len(a)] = i;\n  }\n  return a;\n}\nvar res = build(2000);\nprint(len(res));\nprint(res[0]);\nprint(res[1999]);",
+    "expected": "2000\n0\n1999",
+    "runnable": true
+  },
+  {
+    "id": "arrays/empty",
+    "category": "arrays",
+    "title": "Empty",
+    "path": "tests/conformance/arrays/empty.puls",
+    "code": "var a = [];\nprint(arrayLen(a));",
+    "expected": "0",
+    "runnable": true
+  },
+  {
+    "id": "objects/cow_object_aliasing_and_scale",
+    "category": "objects",
+    "title": "Cow Object Aliasing And Scale",
+    "path": "tests/conformance/objects/cow_object_aliasing_and_scale.puls",
+    "code": "// Object value semantics with CoW backing and 1,500-key construction.\nvar o = {a: 1, b: 2};\nvar snap = o;\no.c = 3;\no.a = 99;\nprint(snap);\nprint(o);\n\nfunction buildObj(n) {\n  var m = {};\n  for (var i = 0; i < n; i += 1) {\n    m[\"k\" + i] = i;\n  }\n  return m;\n}\nvar big = buildObj(1500);\nprint(len(objKeys(big)));\nprint(objGet(big, \"k0\"));\nprint(objGet(big, \"k1499\"));",
+    "expected": "{a: 1, b: 2}\n{a: 99, b: 2, c: 3}\n1500\n0\n1499",
+    "runnable": true
+  },
+  {
+    "id": "objects/has_keys",
+    "category": "objects",
+    "title": "Has Keys",
+    "path": "tests/conformance/objects/has_keys.puls",
+    "code": "var o = {a: 1, b: 2};\nprint(objHas(o, \"a\"));\nprint(objHas(o, \"z\"));\nprint(arrayLen(objKeys(o)));",
+    "expected": "true\nfalse\n2",
+    "runnable": true
+  },
+  {
+    "id": "objects/literal_get",
+    "category": "objects",
+    "title": "Literal Get",
+    "path": "tests/conformance/objects/literal_get.puls",
+    "code": "var o = {name: \"pulsar\", version: 6};\nprint(objGet(o, \"name\"));\nprint(objGet(o, \"version\"));",
+    "expected": "pulsar\n6",
+    "runnable": true
+  },
+  {
+    "id": "strings/escapes_basic",
+    "category": "strings",
+    "title": "Escapes Basic",
+    "path": "tests/conformance/strings/escapes_basic.puls",
+    "code": "var s = \"a\\nb\\tc\\\\d\\\"e\";\nprint(s);\nprint(len(\"a\\rb\") == 3);\nprint(substr(\"a\\rb\", 1, 1) == \"\\r\");",
+    "expected": "a\nb\tc\\d\"e\ntrue\ntrue",
+    "runnable": true
+  },
+  {
+    "id": "strings/escapes_empty_and_quotes",
+    "category": "strings",
+    "title": "Escapes Empty And Quotes",
+    "path": "tests/conformance/strings/escapes_empty_and_quotes.puls",
+    "code": "print(len(\"\"));\nprint(len(\"\\\"\"));\nprint(\"\\\"\");\nprint(\"\\\\\");",
+    "expected": "0\n1\n\"\n\\",
+    "runnable": true
+  },
+  {
+    "id": "strings/escapes_in_object_keys",
+    "category": "strings",
+    "title": "Escapes In Object Keys",
+    "path": "tests/conformance/strings/escapes_in_object_keys.puls",
+    "code": "var o = {\"a\\nb\": 1, \"\\u{41}\": 2, \"\\\"q\\\"\": 3};\nprint(o[\"a\\nb\"]);\nprint(o.A);\nprint(o[\"\\\"q\\\"\"]);\nprint(objKeys(o));",
+    "expected": "1\n2\n3\n[\"\\\"q\\\"\", \"A\", \"a\\nb\"]",
+    "runnable": true
+  },
+  {
+    "id": "stdlib/array_filter_basic",
+    "category": "stdlib",
+    "title": "Array Filter Basic",
+    "path": "tests/conformance/stdlib/array_filter_basic.puls",
+    "code": "var src = [1, 2, 3, 4, 5, 6];\nvar evens = arrayFilter(src, function(x) { return x % 2 == 0; });\nprint(evens);\nprint(arrayFilter([], function(x) { return true; }));",
+    "expected": "[2, 4, 6]\n[]",
+    "runnable": true
+  },
+  {
+    "id": "stdlib/array_find_basic",
+    "category": "stdlib",
+    "title": "Array Find Basic",
+    "path": "tests/conformance/stdlib/array_find_basic.puls",
+    "code": "var xs = [{id: 1, v: \"a\"}, {id: 2, v: \"b\"}, {id: 3, v: \"c\"}];\nprint(arrayFind(xs, function(x) { return x.id == 2; }));\nprint(arrayFind(xs, function(x) { return x.id == 99; }));",
+    "expected": "{id: 2, v: \"b\"}\nnil",
+    "runnable": true
+  },
+  {
+    "id": "stdlib/array_hof_callback_error_caught",
+    "category": "stdlib",
+    "title": "Array Hof Callback Error Caught",
+    "path": "tests/conformance/stdlib/array_hof_callback_error_caught.puls",
+    "code": "function blowUp(x) {\n  if (x == 2) return 1 / 0;\n  return x * 10;\n}\nfunction run() {\n  return arrayMap([1, 2, 3], blowUp);\n}\ntry {\n  run();\n} catch (e) {\n  print(e.kind);\n  print(len(e.stack) >= 2);\n  var s = arrayJoin(e.stack, \"|\");\n  print(indexOf(s, \"blowUp\") >= 0);\n  print(indexOf(s, \"run\") >= 0);\n}\nvar safe = arrayMap([1, 0, 2], function(x) {\n  try { return 10 / x; } catch (e) { return -1; }\n});\nprint(safe);",
+    "expected": "runtime\ntrue\ntrue\ntrue\n[10, -1, 5]",
+    "runnable": true
+  },
+  {
+    "id": "templates/empty_backticks",
+    "category": "templates",
+    "title": "Empty Backticks",
+    "path": "tests/conformance/templates/empty_backticks.puls",
+    "code": "print(len(``));\nprint(`[${\"\"}]`);",
+    "expected": "0\n[]",
+    "runnable": true
+  },
+  {
+    "id": "templates/interpolation_basic",
+    "category": "templates",
+    "title": "Interpolation Basic",
+    "path": "tests/conformance/templates/interpolation_basic.puls",
+    "code": "var a = 1 + 2;\nvar who = \"Ada\";\nprint(`sum=${a}, who=${who}`);",
+    "expected": "sum=3, who=Ada",
+    "runnable": true
+  },
+  {
+    "id": "templates/interpolation_closure_call",
+    "category": "templates",
+    "title": "Interpolation Closure Call",
+    "path": "tests/conformance/templates/interpolation_closure_call.puls",
+    "code": "print(`fn=${(function(x) { return x + 1; })(9)}`);",
+    "expected": "fn=10",
+    "runnable": true
+  },
+  {
+    "id": "control/else_if_chain",
+    "category": "control",
+    "title": "Else If Chain",
+    "path": "tests/conformance/control/else_if_chain.puls",
+    "code": "var n = 5;\nif (n < 0) { print(\"neg\"); } else if (n == 0) { print(\"zero\"); } else if (n < 10) { print(\"small\"); } else { print(\"big\"); }",
+    "expected": "small",
+    "runnable": true
+  },
+  {
+    "id": "control/for_loop",
+    "category": "control",
+    "title": "For Loop",
+    "path": "tests/conformance/control/for_loop.puls",
+    "code": "for (var i = 0; i < 3; i = i + 1) {\n  print(i);\n}",
+    "expected": "0\n1\n2",
+    "runnable": true
+  },
+  {
+    "id": "control/for_loop_scope",
+    "category": "control",
+    "title": "For Loop Scope",
+    "path": "tests/conformance/control/for_loop_scope.puls",
+    "code": "var i = 100;\nfor (var i = 0; i < 2; i = i + 1) { }\nprint(i);",
+    "expected": "100",
+    "runnable": true
+  },
+  {
+    "id": "loops/break_from_nested_blocks",
+    "category": "loops",
+    "title": "Break From Nested Blocks",
+    "path": "tests/conformance/loops/break_from_nested_blocks.puls",
+    "code": "// break and continue leave blocks that declare locals.\nvar out = \"\";\nfor (var i = 0; i < 5; i += 1) {\n  var tag = \"i\" + i;\n  if (i == 1) { var skip = true; continue; }\n  if (i == 3) { var stop = true; break; }\n  out += tag;\n}\nprint(out);\nvar after = \"ok\";\nprint(after);",
+    "expected": "i0i2\nok",
+    "runnable": true
+  },
+  {
+    "id": "loops/break_inner_only",
+    "category": "loops",
+    "title": "Break Inner Only",
+    "path": "tests/conformance/loops/break_inner_only.puls",
+    "code": "// break in a nested loop leaves only that loop.\nvar pairs = 0;\nfor (var i = 0; i < 3; i += 1) {\n  for (var j = 0; j < 3; j += 1) {\n    if (j == 1) { break; }\n    pairs += 1;\n  }\n}\nprint(pairs);",
+    "expected": "3",
+    "runnable": true
+  },
+  {
+    "id": "loops/break_out_of_try",
+    "category": "loops",
+    "title": "Break Out Of Try",
+    "path": "tests/conformance/loops/break_out_of_try.puls",
+    "code": "// break inside try leaves the try block without a stale handler.\nvar n = 0;\nwhile (true) {\n  n += 1;\n  try { if (n == 2) { break; } } catch (e) { print(\"unexpected\"); }\n}\ntry { print(1 % 0); } catch (e) { print(\"handled \" + n); }",
+    "expected": "handled 2",
+    "runnable": true
+  },
+  {
+    "id": "events/emit_without_payload",
+    "category": "events",
+    "title": "Emit Without Payload",
+    "path": "tests/conformance/events/emit_without_payload.puls",
+    "code": "print(emit(\"ping\"));",
+    "expected": "nil",
+    "runnable": true
+  },
+  {
+    "id": "events/on_and_emit_basic",
+    "category": "events",
+    "title": "On And Emit Basic",
+    "path": "tests/conformance/events/on_and_emit_basic.puls",
+    "code": "var n = 0;\non(\"tick\", function(p) {\n  n = n + 1;\n});\nprint(emit(\"ready\", {ok: true}));\nprint(n);",
+    "expected": "nil\n0",
+    "runnable": true
+  },
+  {
+    "id": "events/sleep_negative_error",
+    "category": "events",
+    "title": "Sleep Negative Error",
+    "path": "tests/conformance/events/sleep_negative_error.puls",
+    "code": "try {\n  sleep(-5);\n} catch (e) {\n  print(e.kind);\n}\ntry {\n  sleep(sqrt(-1));\n} catch (e) {\n  print(e.kind);\n}",
+    "expected": "runtime\nruntime",
+    "runnable": true
+  },
+  {
+    "id": "operators/compound_assignment",
+    "category": "operators",
+    "title": "Compound Assignment",
+    "path": "tests/conformance/operators/compound_assignment.puls",
+    "code": "// x op= e is x = x op e for + - * / %.\nvar x = 10;\nx += 5; x -= 3; x *= 2; x /= 4; x %= 4;\nprint(x);\nvar s = \"a\";\ns += \"b\";\nprint(s);",
+    "expected": "2\nab",
+    "runnable": true
+  },
+  {
+    "id": "operators/compound_on_element",
+    "category": "operators",
+    "title": "Compound On Element",
+    "path": "tests/conformance/operators/compound_on_element.puls",
+    "code": "// Compound assignment works on elements and properties.\nvar a = [1, 2];\na[1] *= 10;\nvar o = {n: 1};\no.n += 1;\nprint(a);\nprint(o.n);",
+    "expected": "[1, 20]\n2",
+    "runnable": true
+  },
+  {
+    "id": "operators/modulo",
+    "category": "operators",
+    "title": "Modulo",
+    "path": "tests/conformance/operators/modulo.puls",
+    "code": "// % is the remainder, with the sign of the dividend.\nprint(7 % 3);\nprint(-7 % 3);\nprint(7.5 % 2);",
+    "expected": "1\n-1\n1.5",
+    "runnable": true
+  }
+]

@@ -1,0 +1,61 @@
+{
+  "source": "vm/vm.go",
+  "catchableLimits": {
+    "MaxCallDepth": 256,
+    "MaxStackDepth": 1024
+  },
+  "profiles": {
+    "RPCVMConfig": {
+      "MaxSteps": 250000,
+      "MaxDurationMs": 1500,
+      "MaxStringBytes": 1048576,
+      "MaxCollectionLen": 100000,
+      "MaxHeapCount": 250000,
+      "MaxMemoryBytes": 16777216,
+      "MaxCallDepth": 256,
+      "MaxStackDepth": 1024,
+      "uncatchableErrors": [
+        "ErrStepBudgetExceeded",
+        "ErrTimeBudgetExceeded",
+        "ErrMemoryLimit"
+      ]
+    },
+    "ServiceVMConfig": {
+      "MaxSteps": 10000000,
+      "MaxDurationMs": 10000,
+      "MaxStringBytes": 4194304,
+      "MaxCollectionLen": 100000,
+      "MaxHeapCount": 500000,
+      "MaxMemoryBytes": 67108864,
+      "MaxCallDepth": 256,
+      "MaxStackDepth": 1024,
+      "uncatchableErrors": [
+        "ErrStepBudgetExceeded",
+        "ErrTimeBudgetExceeded",
+        "ErrMemoryLimit"
+      ]
+    },
+    "DefaultVMConfig": {
+      "MaxSteps": 10000000,
+      "MaxDurationMs": 10000,
+      "MaxStringBytes": 16777216,
+      "MaxCollectionLen": 1000000,
+      "MaxHeapCount": 1000000,
+      "MaxMemoryBytes": 268435456,
+      "MaxCallDepth": 256,
+      "MaxStackDepth": 1024,
+      "uncatchableErrors": [
+        "ErrStepBudgetExceeded",
+        "ErrTimeBudgetExceeded",
+        "ErrMemoryLimit"
+      ]
+    }
+  },
+  "uncatchableSentinelErrors": [
+    "ErrStepBudgetExceeded",
+    "ErrTimeBudgetExceeded",
+    "ErrMemoryLimit",
+    "ErrYielded",
+    "ErrSuspended"
+  ]
+}

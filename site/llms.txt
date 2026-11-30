@@ -1,0 +1,42 @@
+# PulsarScript
+
+> Sandboxed scripting language (.puls -> Bytecode v4) and capability-gated Go VM for PulsarOS applications.
+> Version: 1.3.0 · Language SPEC: v1.0 · Bytecode: v4 (loads v0–v4) · 100 functions (80 core, 20 host) · 312 dual-runtime conformance tests.
+
+PulsarScript has three layers:
+1. Language: JavaScript-like syntax with explicit semantics (nil and false are the ONLY falsy values; 0 and "" are truthy; D15 Copy-on-Write value semantics; no ++/--, switch, do..while, or arrow functions).
+2. Compiler & Tooling: Build-time module linker, static analyzer, Bytecode v4 JSON compiler, formatter (bun run fmt), manifest-aware linter (bun run lint), LSP (bun run lsp), and Script Studio.
+3. Runtime: Go VM (github.com/PulsarDynamics/pulsarscript/vm) with pre-execution VerifyModule, capability-gated HostCall dispatch, and uncatchable step/time/memory budgets.
+
+## Documentation (Markdown)
+
+- [AI Coding Agent Guide](https://pulsarscript.pulsarsoftwares.com/docs/ai-guide.md): JS-to-PulsarScript traps, valid/invalid patterns, and verification workflow.
+- [Language Specification (SPEC v1.0)](https://pulsarscript.pulsarsoftwares.com/docs/spec.md): Authoritative grammar, types, semantics, stdlib, and Bytecode v4 format.
+- [First-App Guide (Disk Peek)](https://pulsarscript.pulsarsoftwares.com/docs/first-app-guide.md): End-to-end onboarding tutorial from AppManifest to WASM debugging.
+- [Quick Reference](https://pulsarscript.pulsarsoftwares.com/docs/quick-reference.md): Concise syntax and REPL cheatsheet.
+- [Security & Threat Model](https://pulsarscript.pulsarsoftwares.com/docs/security.md): Default-deny isolation, capability scopes, budgets, and host responsibilities.
+- [Error Reference](https://pulsarscript.pulsarsoftwares.com/docs/errors.md): Compile, linker, linter, verification, ScriptError codes, and uncatchable limits.
+- [Decorators Guide](https://pulsarscript.pulsarsoftwares.com/docs/decorators-guide.md): @handler, @on, @deprecated, pulsar:decorators, and custom decorator libraries.
+- [Standard Library Reference](https://pulsarscript.pulsarsoftwares.com/docs/stdlib.md): All 80 pure core functions and 13 pulsar:decorators exports.
+- [Host API Reference](https://pulsarscript.pulsarsoftwares.com/docs/host-api.md): All 20 capability-gated PulsarOS host functions.
+- [AppManifest Reference](https://pulsarscript.pulsarsoftwares.com/docs/manifest.md): Bundle manifest fields and example AppManifest.json.
+- [Verified Examples](https://pulsarscript.pulsarsoftwares.com/docs/examples.md): Compiled showcase programs and conformance cases.
+- [Benchmarks & Reproduction](https://pulsarscript.pulsarsoftwares.com/docs/benchmarks.md): Apple M1 Pro measurements and Go benchmark commands.
+
+## Machine-Readable Schemas & Metadata (JSON)
+
+- [Version & Compatibility Metadata](https://pulsarscript.pulsarsoftwares.com/schemas/version-metadata.json): Language, spec, bytecode, manifest, and API counts.
+- [Host & Core API Registry](https://pulsarscript.pulsarsoftwares.com/schemas/hostapi.json): Canonical vm/hostapi.json defining all 100 functions.
+- [Standard Library JSON](https://pulsarscript.pulsarsoftwares.com/schemas/stdlib.json): Structured core built-ins and pulsar:decorators exports.
+- [AppManifest JSON Schema](https://pulsarscript.pulsarsoftwares.com/schemas/app-manifest.schema.json): Draft 2020-12 schema for AppManifest.json.
+- [Bytecode v4 Opcodes](https://pulsarscript.pulsarsoftwares.com/schemas/bytecode-opcodes.json): All 53 opcodes (0..52), operand counts, and version history.
+- [Runtime Limits](https://pulsarscript.pulsarsoftwares.com/schemas/runtime-limits.json): Exact RPCVMConfig, ServiceVMConfig, and DefaultVMConfig caps.
+- [Conformance Examples](https://pulsarscript.pulsarsoftwares.com/schemas/conformance-examples.json): Verified .puls snippets and expected stdout.
+- [Benchmark Baseline](https://pulsarscript.pulsarsoftwares.com/schemas/benchmarks.json): Raw benchmark baseline metrics.
+
+## Complete Bundle & Interactive Portal
+
+- [Full Documentation Bundle (llms-full.txt)](https://pulsarscript.pulsarsoftwares.com/llms-full.txt): Single-file plain-text concatenation of core docs for LLM ingestion.
+- [Documentation Portal](https://pulsarscript.pulsarsoftwares.com/docs): HTML documentation portal with search and filters.
+- [Interactive Script Studio](https://pulsarscript.pulsarsoftwares.com/): Landing page with live Go VM (WebAssembly) editor and debugger.
+- [Source Repository](https://github.com/PulsarDynamics/pulsarscript): Compiler, TypeScript interpreter, Go VM, and conformance suite.

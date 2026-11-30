@@ -1,0 +1,307 @@
+{
+  "format": "pulsarscript-bytecode",
+  "currentVersion": 4,
+  "supportedVersions": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "headerFields": [
+    "format",
+    "version",
+    "compiler",
+    "sourceHash"
+  ],
+  "versionHistory": [
+    {
+      "version": 0,
+      "notes": "Headerless legacy chunk format (pre-SPEC v0.4); still loaded."
+    },
+    {
+      "version": 1,
+      "notes": "Adds header {format, version, compiler, sourceHash}."
+    },
+    {
+      "version": 2,
+      "notes": "Adds INDEX_GET, INDEX_SET, MOD, FUNC, CALL_VALUE, ITER_ITEMS (SPEC v0.5)."
+    },
+    {
+      "version": 3,
+      "notes": "Adds CLOSURE, GET_UPVALUE, SET_UPVALUE, CLOSE_UPVALUE and source maps (SPEC v1.0)."
+    },
+    {
+      "version": 4,
+      "notes": "Adds CALL_APPLY and FunctionEntry.variadic for rest parameters and decorators."
+    }
+  ],
+  "opcodeCount": 53,
+  "opcodes": [
+    {
+      "code": 0,
+      "name": "CONST",
+      "operands": 1
+    },
+    {
+      "code": 1,
+      "name": "ADD",
+      "operands": 0
+    },
+    {
+      "code": 2,
+      "name": "SUB",
+      "operands": 0
+    },
+    {
+      "code": 3,
+      "name": "MUL",
+      "operands": 0
+    },
+    {
+      "code": 4,
+      "name": "DIV",
+      "operands": 0
+    },
+    {
+      "code": 5,
+      "name": "NEG",
+      "operands": 0
+    },
+    {
+      "code": 6,
+      "name": "EQUAL",
+      "operands": 0
+    },
+    {
+      "code": 7,
+      "name": "NOT_EQUAL",
+      "operands": 0
+    },
+    {
+      "code": 8,
+      "name": "GREATER",
+      "operands": 0
+    },
+    {
+      "code": 9,
+      "name": "GREATER_EQUAL",
+      "operands": 0
+    },
+    {
+      "code": 10,
+      "name": "LESS",
+      "operands": 0
+    },
+    {
+      "code": 11,
+      "name": "LESS_EQUAL",
+      "operands": 0
+    },
+    {
+      "code": 12,
+      "name": "POP",
+      "operands": 0
+    },
+    {
+      "code": 13,
+      "name": "PRINT",
+      "operands": 0
+    },
+    {
+      "code": 14,
+      "name": "DEFINE_GLOBAL",
+      "operands": 1
+    },
+    {
+      "code": 15,
+      "name": "GET_GLOBAL",
+      "operands": 1
+    },
+    {
+      "code": 16,
+      "name": "SET_GLOBAL",
+      "operands": 1
+    },
+    {
+      "code": 17,
+      "name": "GET_LOCAL",
+      "operands": 1
+    },
+    {
+      "code": 18,
+      "name": "SET_LOCAL",
+      "operands": 1
+    },
+    {
+      "code": 19,
+      "name": "JUMP",
+      "operands": 1
+    },
+    {
+      "code": 20,
+      "name": "JUMP_IF_FALSE",
+      "operands": 1
+    },
+    {
+      "code": 21,
+      "name": "CALL",
+      "operands": 2
+    },
+    {
+      "code": 22,
+      "name": "RETURN",
+      "operands": 0
+    },
+    {
+      "code": 23,
+      "name": "HOST_CALL",
+      "operands": 2
+    },
+    {
+      "code": 24,
+      "name": "HALT",
+      "operands": 0
+    },
+    {
+      "code": 25,
+      "name": "ENTER_BLOCK",
+      "operands": 1
+    },
+    {
+      "code": 26,
+      "name": "EXIT_BLOCK",
+      "operands": 1
+    },
+    {
+      "code": 27,
+      "name": "EMIT_EVENT",
+      "operands": 0
+    },
+    {
+      "code": 28,
+      "name": "POLL_EVENT",
+      "operands": 0
+    },
+    {
+      "code": 29,
+      "name": "YIELD",
+      "operands": 0
+    },
+    {
+      "code": 30,
+      "name": "SLEEP",
+      "operands": 0
+    },
+    {
+      "code": 31,
+      "name": "NOT",
+      "operands": 0
+    },
+    {
+      "code": 32,
+      "name": "AND",
+      "operands": 0
+    },
+    {
+      "code": 33,
+      "name": "OR",
+      "operands": 0
+    },
+    {
+      "code": 34,
+      "name": "TRY_PUSH",
+      "operands": 1
+    },
+    {
+      "code": 35,
+      "name": "TRY_POP",
+      "operands": 0
+    },
+    {
+      "code": 36,
+      "name": "NEW_ARRAY",
+      "operands": 1
+    },
+    {
+      "code": 37,
+      "name": "ARRAY_GET",
+      "operands": 0
+    },
+    {
+      "code": 38,
+      "name": "ARRAY_SET",
+      "operands": 0
+    },
+    {
+      "code": 39,
+      "name": "NEW_OBJECT",
+      "operands": 1
+    },
+    {
+      "code": 40,
+      "name": "OBJ_GET",
+      "operands": 0
+    },
+    {
+      "code": 41,
+      "name": "OBJ_SET",
+      "operands": 0
+    },
+    {
+      "code": 42,
+      "name": "INDEX_GET",
+      "operands": 1
+    },
+    {
+      "code": 43,
+      "name": "INDEX_SET",
+      "operands": 1
+    },
+    {
+      "code": 44,
+      "name": "MOD",
+      "operands": 0
+    },
+    {
+      "code": 45,
+      "name": "FUNC",
+      "operands": 1
+    },
+    {
+      "code": 46,
+      "name": "CALL_VALUE",
+      "operands": 1
+    },
+    {
+      "code": 47,
+      "name": "ITER_ITEMS",
+      "operands": 0
+    },
+    {
+      "code": 48,
+      "name": "CLOSURE",
+      "operands": 1
+    },
+    {
+      "code": 49,
+      "name": "GET_UPVALUE",
+      "operands": 1
+    },
+    {
+      "code": 50,
+      "name": "SET_UPVALUE",
+      "operands": 1
+    },
+    {
+      "code": 51,
+      "name": "CLOSE_UPVALUE",
+      "operands": 1
+    },
+    {
+      "code": 52,
+      "name": "CALL_APPLY",
+      "operands": 0
+    }
+  ]
+}

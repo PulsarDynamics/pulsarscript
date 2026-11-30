@@ -45,8 +45,10 @@
           </button>
 
           <ul id="site-menu" class="site-menu" popover="auto">
+            <li><a href="#what-is">What is PulsarScript</a></li>
             <li><a href="#playground">Try Live</a></li>
-            <li><a href="#why">Why Pulsar</a></li>
+            <li><a href="#why">Use Cases</a></li>
+            <li><a href="#security">Security</a></li>
             <li><a href="#architecture">Architecture</a></li>
             <li><a href="#benchmarks">Benchmarks</a></li>
             <li><a href="#api">API Explorer</a></li>
@@ -86,8 +88,8 @@
 
           <div class="cta-row">
             <a class="btn btn-primary" href="#playground">Open Script Studio</a>
-            <a class="btn btn-secondary" href="./docs.html">Read Generated Docs</a>
-            <a class="btn btn-secondary" href="#api">Explore 100 Functions</a>
+            <a class="btn btn-secondary" href="./docs.html#first-app">Build Your First App</a>
+            <a class="btn btn-secondary" href="./docs.html">Docs &amp; AI Reference</a>
           </div>
 
           <div class="cli-strip">
@@ -151,6 +153,110 @@
             </div>
           </div>
         </aside>
+      </div>
+    </section>
+
+    <section class="band reveal" id="what-is">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">What is PulsarScript?</span>
+          <h2>Three layers built for untrusted PulsarOS application logic.</h2>
+          <p class="lead">
+            PulsarScript is a sandboxed scripting language, compiler toolchain, and Go bytecode VM—designed so third-party PulsarOS apps stay fast, predictable, and strictly contained.
+          </p>
+        </div>
+
+        <div class="pillars-grid">
+          <article class="card">
+            <span class="card-tag">01 · Language</span>
+            <h3>Familiar Syntax, Explicit Semantics</h3>
+            <p>
+              JavaScript-like syntax (<code>var</code>, <code>const</code>, <code>function</code>, <code>for…of</code>, templates, closures, <code>@decorators</code>) with strict rules: only <code>nil</code> and <code>false</code> are falsy, <code>0</code> and <code>""</code> are truthy, and assignments preserve D15 value snapshots.
+            </p>
+            <div class="card-link-row">
+              <a href="./docs.html#spec">SPEC v1.0</a>
+              <a href="./docs/quick-reference.md">Quick Reference</a>
+              <a href="./docs.html#ai-guide">JS vs. PulsarScript</a>
+            </div>
+          </article>
+
+          <article class="card">
+            <span class="card-tag">02 · Compiler &amp; Tooling</span>
+            <h3>Link, Lint, Format &amp; Verify</h3>
+            <p>
+              Build-time linker resolves relative <code>.puls</code> imports, validates every call against <code>vm/hostapi.json</code> and <code>AppManifest.json</code> scopes, and emits Bytecode v4 JSON alongside <code>fmt</code>, <code>lint</code>, LSP, and Script Studio.
+            </p>
+            <div class="card-link-row">
+              <a href="./docs.html#sdk-tooling">SDK &amp; CLI</a>
+              <a href="./docs.html#first-app">First-App Guide</a>
+              <a href="#playground">Script Studio</a>
+            </div>
+          </article>
+
+          <article class="card">
+            <span class="card-tag">03 · Go VM Runtime</span>
+            <h3>Zero-Trust Bytecode Cage</h3>
+            <p>
+              The Go VM (<code>github.com/PulsarDynamics/pulsarscript/vm</code>) verifies every opcode before running, enforces capability-gated host calls, backs containers with Copy-on-Write handles, and aborts budget overruns uncatchably.
+            </p>
+            <div class="card-link-row">
+              <a href="./docs.html#security">Security Model</a>
+              <a href="./schemas/runtime-limits.json">Runtime Limits JSON</a>
+            </div>
+          </article>
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="compare-caption" class="table-wrapper">
+          <table>
+            <caption id="compare-caption">How PulsarScript v1.3 Compares to JavaScript and Lua</caption>
+            <thead>
+              <tr>
+                <th scope="col">Dimension</th>
+                <th scope="col">PulsarScript v1.3</th>
+                <th scope="col">JavaScript (Node / Web)</th>
+                <th scope="col">Lua</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Primary Use Case</th>
+                <td data-label="PulsarScript v1.3">Capability-gated PulsarOS app scripts embedded in Go hosts</td>
+                <td data-label="JavaScript (Node / Web)">General-purpose web and server programming</td>
+                <td data-label="Lua">Lightweight C/host extension scripting</td>
+              </tr>
+              <tr>
+                <th scope="row">Truthiness</th>
+                <td data-label="PulsarScript v1.3">Only <code>nil</code> and <code>false</code> are falsy; <code>0</code> and <code>""</code> are truthy</td>
+                <td data-label="JavaScript (Node / Web)"><code>0</code>, <code>""</code>, <code>NaN</code>, <code>null</code>, <code>undefined</code> are falsy</td>
+                <td data-label="Lua">Only <code>nil</code> and <code>false</code> are falsy</td>
+              </tr>
+              <tr>
+                <th scope="row">Collections &amp; Mutation</th>
+                <td data-label="PulsarScript v1.3">D15 value-snapshot semantics backed by CoW handles</td>
+                <td data-label="JavaScript (Node / Web)">Mutable shared object/array references</td>
+                <td data-label="Lua">Mutable shared tables with metatables</td>
+              </tr>
+              <tr>
+                <th scope="row">Sandboxing &amp; Capabilities</th>
+                <td data-label="PulsarScript v1.3">Default-deny; manifest-declared scopes linted at build &amp; checked at runtime</td>
+                <td data-label="JavaScript (Node / Web)">Ambient runtime APIs unless isolated externally</td>
+                <td data-label="Lua">Manual host environment whitelisting</td>
+              </tr>
+              <tr>
+                <th scope="row">Resource Budgets</th>
+                <td data-label="PulsarScript v1.3">Built-in uncatchable step, wall-time, string, collection, and heap caps</td>
+                <td data-label="JavaScript (Node / Web)">External isolate / worker limits required</td>
+                <td data-label="Lua">Custom debug-hook / allocator instrumentation</td>
+              </tr>
+              <tr>
+                <th scope="row">Embedding Target</th>
+                <td data-label="PulsarScript v1.3">Go VM (<code>vm/</code>) + WebAssembly + TypeScript dev runtime</td>
+                <td data-label="JavaScript (Node / Web)">V8 / SpiderMonkey / JavaScriptCore</td>
+                <td data-label="Lua">C runtime (or pure-Go ports)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -371,29 +477,120 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
     <section class="band reveal" id="why">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow">Why PulsarScript</span>
-          <h2>Predictable like a spec. Contained like a kernel.</h2>
+          <span class="eyebrow">Practical Use Cases</span>
+          <h2>What you can build with PulsarScript.</h2>
           <p class="lead">
-            Engineered specifically for embedding third-party PulsarOS app logic where untrusted scripts share host resources with real users.
+            From sub-microsecond RPC endpoints to event-driven background workers and capability-scoped OS integrations—every pattern shares one manifest contract.
           </p>
         </div>
 
         <div class="pillars-grid">
           <article class="card">
             <span class="card-tag">RPC Handlers</span>
-            <h3>Sub-microsecond Dispatch</h3>
-            <p>Expose <code>registerHandler(name, fn)</code> entrypoints from app bundles. Hot dispatch runs in 201.3 ns with 0 heap allocations inside a 250,000-step / 1.5 s cage.</p>
+            <h3>Typed App Endpoints</h3>
+            <p>Expose <code>@handler</code> or <code>registerHandler(name, fn)</code> entrypoints called from app UIs via <code>Pulsar.script.call</code>. Hot dispatch runs in 201.3 ns with 0 heap allocations inside a 250k-step / 1.5 s cage.</p>
+            <pre class="code-block use-case-code" tabindex="0"><code><span class="tok-dec">@handler</span>(<span class="tok-str">"largestFiles"</span>)
+<span class="tok-kw">function</span> largestFiles(dir) {
+  <span class="tok-kw">var</span> files = <span class="tok-fn">arrayFilter</span>(<span class="tok-fn">fsList</span>(dir), <span class="tok-kw">function</span>(e) {
+    <span class="tok-kw">return</span> !e.dir;
+  });
+  <span class="tok-kw">return</span> <span class="tok-fn">arraySlice</span>(<span class="tok-fn">arraySort</span>(files, <span class="tok-kw">function</span>(a, b) {
+    <span class="tok-kw">return</span> b.size - a.size;
+  }), <span class="tok-num">0</span>, <span class="tok-num">3</span>);
+}</code></pre>
+            <div class="card-link-row">
+              <a href="./docs.html#first-app">Disk Peek Tutorial</a>
+              <a href="./docs.html#decorators">Decorators Guide</a>
+            </div>
           </article>
+
           <article class="card">
             <span class="card-tag">Background Services</span>
             <h3>Event-Driven Watchers</h3>
-            <p>Long-lived workers subscribe via <code>on(event, fn)</code> and suspend without polling using <code>yield</code>, <code>sleep</code>, and async <code>ErrSuspended</code> host calls.</p>
+            <p>Long-lived workers subscribe via <code>@on(event)</code> / <code>on(event, fn)</code> and suspend without busy-polling using <code>yield()</code>, <code>sleep(ms)</code>, and async <code>ErrSuspended</code> host calls.</p>
+            <pre class="code-block use-case-code" tabindex="0"><code><span class="tok-kw">var</span> queue = [];
+
+<span class="tok-dec">@on</span>(<span class="tok-str">"fs.change"</span>)
+<span class="tok-kw">function</span> handleChange(ev) {
+  queue[<span class="tok-fn">len</span>(queue)] = ev;
+  <span class="tok-kw">if</span> (ev.flush || <span class="tok-fn">len</span>(queue) >= <span class="tok-num">4</span>) {
+    <span class="tok-fn">emit</span>(<span class="tok-str">"watcher.summary"</span>, queue);
+    queue = [];
+  }
+}</code></pre>
+            <div class="card-link-row">
+              <a href="./docs/examples/file-manager-reference.puls">File Manager Reference</a>
+              <a href="./docs.html#examples">Conformance Examples</a>
+            </div>
           </article>
+
           <article class="card">
-            <span class="card-tag">Go Host VM</span>
-            <h3>Capability-Gated I/O</h3>
-            <p>No filesystem, KV, window channel, or IPC socket exists by default. Hosts inject only the capabilities declared by the app manifest and check every call.</p>
+            <span class="card-tag">App Integrations</span>
+            <h3>Capability-Gated Host I/O</h3>
+            <p>Persist state in KV, push live progress to windows, and talk across PulsarOS services—only through scopes declared in <code>AppManifest.json</code>.</p>
+            <pre class="code-block use-case-code" tabindex="0"><code><span class="tok-cmt">// Requires scopes: ["kv", "window", "ipc"]</span>
+<span class="tok-kw">var</span> theme = <span class="tok-fn">kvGet</span>(<span class="tok-str">"theme"</span>);
+<span class="tok-kw">if</span> (theme == <span class="tok-kw">nil</span>) { <span class="tok-fn">kvSet</span>(<span class="tok-str">"theme"</span>, <span class="tok-str">"dark"</span>); }
+
+<span class="tok-kw">var</span> res = <span class="tok-fn">ipcSend</span>(<span class="tok-str">"net.scan"</span>, <span class="tok-str">"status"</span>, {});
+<span class="tok-fn">notifyWindow</span>({ type: <span class="tok-str">"sync"</span>, data: res });</code></pre>
+            <div class="card-link-row">
+              <a href="./docs/host-api.md">Host API Reference</a>
+              <a href="./docs.html#manifest">AppManifest Schema</a>
+            </div>
           </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="band reveal" id="security">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Security &amp; Threat Model</span>
+          <h2>Default-deny isolation with clear host trust boundaries.</h2>
+          <p class="lead">
+            Sandboxing in PulsarScript separates language restrictions, VM enforcement, and host responsibilities—so untrusted app bundles cannot read host memory, escalate permissions, or catch their way past resource caps.
+          </p>
+        </div>
+
+        <div class="security-grid">
+          <article class="card">
+            <span class="card-tag">Default Deny · No Escalation</span>
+            <h3>Zero Ambient Capabilities</h3>
+            <p>
+              Scripts start with zero filesystem, KV, event, window, or IPC access—only the 80 pure core built-ins run by default. Capabilities are declared statically in <code>AppManifest.json</code> (<code>fs.read</code>, <code>fs.write</code>, <code>fs.user</code>, <code>kv</code>, <code>events</code>, <code>window</code>, <code>ipc</code>), linted at build time (<code>missing-capability</code>), and cannot be escalated at runtime.
+            </p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag">Load &amp; Call Gates</span>
+            <h3>Untrusted Bytecode Verification</h3>
+            <p>
+              <code>vm.LoadModule</code> + <code>VerifyModule</code> validates every opcode (<code>0..52</code>), operand bound, jump/function target, upvalue slot, and <code>HOST_CALL</code> name/arity against <code>vm/hostapi.json</code> before instruction <code>0</code> runs—rejecting hand-crafted or stale bundles prior to execution.
+            </p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag">Uncatchable Budgets</span>
+            <h3><code>try / catch</code> Cannot Escape</h3>
+            <p>
+              <code>ErrStepBudgetExceeded</code>, <code>ErrTimeBudgetExceeded</code>, and <code>MemoryLimitError</code> bypass script <code>try/catch</code> handlers (<code>isUncatchable</code> in <code>vm/vm.go</code>). Array callbacks (<code>arrayMap</code>, <code>arraySort</code>) and async suspensions share the caller's remaining budget.
+            </p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag">Host Responsibilities</span>
+            <h3>Isolated Apps &amp; Host Boundaries</h3>
+            <p>
+              Each app runs in an isolated VM and can only invoke its own handlers; <code>ipcSetContext</code> cannot switch server scripts to another device or process. The embedding host enforces <code>ERR_PERMISSION</code>, filesystem path canonicalization, KV tenant isolation, and IPC rate limits.
+            </p>
+          </article>
+        </div>
+
+        <div class="cta-row">
+          <a class="btn btn-primary" href="./docs.html#security">Read Full Threat Model</a>
+          <a class="btn btn-secondary" href="./docs/security.md">View security.md</a>
+          <a class="btn btn-secondary" href="./docs.html#errors">Error &amp; Code Reference</a>
         </div>
       </div>
     </section>
@@ -593,6 +790,24 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
             </tbody>
           </table>
         </div>
+
+        <div class="cli-strip bench-repro-strip">
+          <code class="cli-cmd" id="bench-repro-cmd"><span class="cli-prompt" aria-hidden="true">$</span>cd vm &amp;&amp; go test -bench=. -benchmem -benchtime=200ms ./...</code>
+          <span class="copy-wrap">
+            <button type="button" class="copy-button" command="--copy" commandfor="bench-repro-cmd">
+              <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Copy</span>
+              <span class="visually-hidden">Benchmark reproduction command</span>
+            </button>
+            <span class="copy-tip" role="status"></span>
+          </span>
+        </div>
+        <div class="card-link-row">
+          <a href="./docs.html#benchmarks">Reproducible Benchmark Methodology</a>
+          <a href="./docs/benchmarks.md">benchmarks.md</a>
+          <a href="./schemas/benchmarks.json">benchmarks.json</a>
+        </div>
       </div>
     </section>
 
@@ -602,7 +817,7 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
           <span class="eyebrow">Single Source of Truth · vm/hostapi.json</span>
           <h2>Standard Library &amp; Host API Explorer</h2>
           <p class="lead">
-            All 100 functions are shared identically by the compiler, static analyzer, TypeScript interpreter, and Go VM—80 pure core built-ins and 20 capability-gated PulsarOS host calls.
+            All 100 functions are shared identically by the compiler, static analyzer, TypeScript interpreter, and Go VM—80 pure core built-ins and 20 capability-gated PulsarOS host calls. Static reference: <a href="./docs/stdlib.md"><code>stdlib.md</code></a> · <a href="./docs/host-api.md"><code>host-api.md</code></a> · <a href="./schemas/hostapi.json"><code>hostapi.json</code></a>.
           </p>
         </div>
 
@@ -652,13 +867,708 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
               </tr>
             </thead>
             <tbody id="api-table-body">
+              <!-- gen:api-rows:begin -->
+              <tr>
+                <th scope="row"><code>typeOf(value)</code></th>
+                <td data-label="Category">Types &amp; Coercion</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Type name: nil, number, string, boolean, array or object.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>string(value)</code></th>
+                <td data-label="Category">Types &amp; Coercion</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Printed form of a value (§3.2).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>number(value)</code></th>
+                <td data-label="Category">Types &amp; Coercion</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number|nil</code></td>
+                <td data-label="Behavior">Numbers as-is; true/false to 1/0; a decimal-literal string to its number; anything else to nil.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>concat(...parts)</code></th>
+                <td data-label="Category">Types &amp; Coercion</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Joins the printed forms of all arguments.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>len(value)</code></th>
+                <td data-label="Category">Types &amp; Coercion</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Length of a string in Unicode code points, or of an array.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>abs(n)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Absolute value.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>floor(n)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Largest integer not greater than n.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>ceil(n)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Smallest integer not less than n.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>round(n)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Nearest integer; halves round up (toward +Infinity), as in JavaScript.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>sqrt(n)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Square root; NaN for negative n.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>pow(base, exponent)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">base raised to exponent.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>min(a, b)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Smaller of a and b.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>max(a, b)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Larger of a and b.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>clamp(n, lo, hi)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">min(max(n, lo), hi).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>isInteger(value)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">True for a number with no fractional part.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>isFinite(value)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">True for a number that is not NaN or ±Infinity.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>sin(n)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Sine of n in radians.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>cos(n)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Cosine of n in radians.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>tan(n)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Tangent of n in radians.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>atan2(y, x)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Two-argument arctangent of y/x in radians.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>log(n)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Natural logarithm of n.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>log10(n)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Base-10 logarithm of n.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>exp(n)</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Euler's number e raised to the power n.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>mathPi()</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">The ratio of a circle's circumference to its diameter (pi).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>mathE()</code></th>
+                <td data-label="Category">Math</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Euler's number (e).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>toUpper(s)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Upper case (Unicode simple case mapping).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>toLower(s)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Lower case (Unicode simple case mapping).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>trim(s)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Removes leading and trailing whitespace.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>indexOf(s, sub, start?)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Code-point index of the first occurrence of sub at or after start (default 0), or -1.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>lastIndexOf(s, sub, start?)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Code-point index of the last occurrence of sub at or before start (default end), or -1.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>split(s, sep)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>array</code></td>
+                <td data-label="Behavior">Splits s by sep (or into code points when sep is empty).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>replace(s, target, replacement)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Replaces all non-overlapping occurrences of target with replacement.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>startsWith(s, prefix)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Whether s begins with prefix.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>endsWith(s, suffix)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Whether s ends with suffix.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>repeat(s, count)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Concatenates count copies of s (count truncated toward zero; non-negative).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>padStart(s, length, fill?)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Pads the start of s with fill (default space) up to length code points.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>padEnd(s, length, fill?)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Pads the end of s with fill (default space) up to length code points.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>charCodeAt(s, index)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number|nil</code></td>
+                <td data-label="Behavior">Unicode code point at code-point index, or nil if out of range.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fromCharCode(code)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Single-character string for Unicode scalar value code.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>substr(s, start, length)</code></th>
+                <td data-label="Category">Strings</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Up to length code points from start (both truncated toward zero; negative values are errors).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>parseInt(s, base)</code></th>
+                <td data-label="Category">Types &amp; Coercion</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number|nil</code></td>
+                <td data-label="Behavior">Whole string as an integer in base 2-36 (optional sign, surrounding whitespace); nil if any character is not a digit of the base.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>parseFloat(s)</code></th>
+                <td data-label="Category">Types &amp; Coercion</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number|nil</code></td>
+                <td data-label="Behavior">Whole string as a decimal number with optional exponent; nil otherwise.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>toNumberOr(value, fallback)</code></th>
+                <td data-label="Category">Types &amp; Coercion</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">number(value), or fallback when that is nil.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>clock()</code></th>
+                <td data-label="Category">JSON &amp; Time</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Milliseconds since the Unix epoch.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>dateFormat(ms, pattern?)</code></th>
+                <td data-label="Category">JSON &amp; Time</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Formats epoch milliseconds in UTC (default YYYY-MM-DDTHH:mm:ss.SSSZ).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>dateParse(s)</code></th>
+                <td data-label="Category">JSON &amp; Time</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number|nil</code></td>
+                <td data-label="Behavior">Parses an ISO-8601 UTC/offset date string into epoch milliseconds, or nil.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>random()</code></th>
+                <td data-label="Category">Random</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Pseudo-random number in [0, 1).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>randomInt(a, b)</code></th>
+                <td data-label="Category">Random</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Pseudo-random integer in [min(a, b), max(a, b)], bounds truncated toward zero.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>randomSeed(seed)</code></th>
+                <td data-label="Category">Random</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>nil</code></td>
+                <td data-label="Behavior">Seeds random and randomInt so a run is repeatable on the same runtime.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arrayLen(a)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Number of elements.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arrayPush(a, ...values)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>array</code></td>
+                <td data-label="Behavior">New array with values appended.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arrayPop(a)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Last element, or nil when empty. Does not change a.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arraySlice(a, start, end)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>array</code></td>
+                <td data-label="Behavior">Elements from start up to end (exclusive); indices truncated and clamped; start &gt; end gives [].</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arrayConcat(a, ...rest)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>array</code></td>
+                <td data-label="Behavior">New array joining all arguments.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arrayIndexOf(a, value)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Index of the first element == value, or -1.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arrayJoin(a, sep?)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Joins printed elements using sep (default &quot;,&quot;).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arrayIncludes(a, value)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Whether any element == value.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arrayMap(a, fn)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>array</code></td>
+                <td data-label="Behavior">New array containing fn(el) for each element.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arrayFilter(a, fn)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>array</code></td>
+                <td data-label="Behavior">New array of elements for which fn(el) is truthy.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arrayReduce(a, fn, initial)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Reduces elements left-to-right starting at initial via fn(acc, el).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arrayFind(a, fn)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">First element for which fn(el) is truthy, or nil.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>arraySort(a, cmp?)</code></th>
+                <td data-label="Category">Arrays</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>array</code></td>
+                <td data-label="Behavior">New stably sorted array (numeric/code-point order by default, or cmp(a, b) returning negative/zero/positive).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>objKeys(o)</code></th>
+                <td data-label="Category">Objects</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>array</code></td>
+                <td data-label="Behavior">Keys in sorted order.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>objValues(o)</code></th>
+                <td data-label="Category">Objects</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>array</code></td>
+                <td data-label="Behavior">Values in sorted key order.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>objHas(o, key)</code></th>
+                <td data-label="Category">Objects</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Whether string(key) is a key of o.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>objGet(o, key)</code></th>
+                <td data-label="Category">Objects</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Value at string(key), or nil.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>objSet(o, key, value)</code></th>
+                <td data-label="Category">Objects</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>object</code></td>
+                <td data-label="Behavior">New object with string(key) set to value.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>objDelete(o, key)</code></th>
+                <td data-label="Category">Objects</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>object</code></td>
+                <td data-label="Behavior">New object without string(key).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>objEntries(o)</code></th>
+                <td data-label="Category">Objects</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>array</code></td>
+                <td data-label="Behavior">Array of [key, value] pairs in sorted key order.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>objMerge(a, ...rest)</code></th>
+                <td data-label="Category">Objects</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>object</code></td>
+                <td data-label="Behavior">New object merging keys left-to-right; later values overwrite earlier ones.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>jsonParse(s)</code></th>
+                <td data-label="Category">JSON &amp; Time</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Parses JSON text into PulsarScript values (null maps to nil; max depth 64).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>jsonStringify(value)</code></th>
+                <td data-label="Category">JSON &amp; Time</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>string</code></td>
+                <td data-label="Behavior">Formats a value as JSON with sorted keys (max depth 64; rejects non-finite numbers and functions).</td>
+              </tr>
               <tr>
                 <th scope="row"><code>registerHandler(name, handler)</code></th>
                 <td data-label="Category">Events &amp; Runtime</td>
                 <td data-label="Access"><span class="badge badge-core">core</span></td>
                 <td data-label="Returns"><code>nil</code></td>
-                <td data-label="Behavior">Exposes a top-level function or closure value to the host under name.</td>
+                <td data-label="Behavior">Exposes a top-level function by name or function/closure value to the host under name.</td>
               </tr>
+              <tr>
+                <th scope="row"><code>on(event, handler)</code></th>
+                <td data-label="Category">Events &amp; Runtime</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>nil</code></td>
+                <td data-label="Behavior">Registers a function listener for named host/script events.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>emit(name, payload?)</code></th>
+                <td data-label="Category">Events &amp; Runtime</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>nil</code></td>
+                <td data-label="Behavior">Emits an event {name, payload} to the host or event queue.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>sleep(ms)</code></th>
+                <td data-label="Category">Events &amp; Runtime</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>nil</code></td>
+                <td data-label="Behavior">Suspends execution for at least ms milliseconds.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>yield()</code></th>
+                <td data-label="Category">Events &amp; Runtime</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>nil</code></td>
+                <td data-label="Behavior">Yields control back to the host scheduler.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>callApply(fn, args)</code></th>
+                <td data-label="Category">Events &amp; Runtime</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Calls fn with elements of args as positional arguments.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>applyDecorator(decorator, target, ctx)</code></th>
+                <td data-label="Category">Events &amp; Runtime</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>function</code></td>
+                <td data-label="Behavior">Invokes decorator(target) or decorator(target, ctx); returns target if result is nil.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>assert(condition, message?)</code></th>
+                <td data-label="Category">Events &amp; Runtime</td>
+                <td data-label="Access"><span class="badge badge-core">core</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Returns condition if truthy, or raises a catchable runtime error.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>kvGet(key)</code></th>
+                <td data-label="Category">Key-Value Store</td>
+                <td data-label="Access"><span class="badge badge-cap">kv</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Value stored under key, or nil.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>kvSet(key, value)</code></th>
+                <td data-label="Category">Key-Value Store</td>
+                <td data-label="Access"><span class="badge badge-cap">kv</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Stores value under key.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>kvDelete(key)</code></th>
+                <td data-label="Category">Key-Value Store</td>
+                <td data-label="Access"><span class="badge badge-cap">kv</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Removes key.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsRead(path)</code></th>
+                <td data-label="Category">Filesystem Read</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.read</span></td>
+                <td data-label="Returns"><code>string|nil</code></td>
+                <td data-label="Behavior">Contents of the file at path as text, or nil when it does not exist.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsList(path)</code></th>
+                <td data-label="Category">Filesystem Read</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.read</span></td>
+                <td data-label="Returns"><code>array</code></td>
+                <td data-label="Behavior">Entries of the folder at path: objects {name, dir, size, modified}.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsStat(path)</code></th>
+                <td data-label="Category">Filesystem Read</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.read</span></td>
+                <td data-label="Returns"><code>object|nil</code></td>
+                <td data-label="Behavior">{name, dir, size, modified} for path, or nil when it does not exist.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsExists(path)</code></th>
+                <td data-label="Category">Filesystem Read</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.read</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Whether path exists.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsWrite(path, content)</code></th>
+                <td data-label="Category">Filesystem Write</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.write</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Writes string(content) to path, creating missing folders.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsDelete(path)</code></th>
+                <td data-label="Category">Filesystem Write</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.write</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Deletes the file or folder (with its contents) at path.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsMkdir(path)</code></th>
+                <td data-label="Category">Filesystem Write</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.write</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Creates the folder at path and any missing parents.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsRename(from, to)</code></th>
+                <td data-label="Category">Filesystem Write</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.write</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Renames or moves a file or folder.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsCopy(from, to)</code></th>
+                <td data-label="Category">Filesystem Write</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.write</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Copies a file or folder (recursively) to a new path.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsQuota()</code></th>
+                <td data-label="Category">Filesystem Read</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.read</span></td>
+                <td data-label="Returns"><code>object</code></td>
+                <td data-label="Behavior">{used, max} in bytes for the user's storage.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsReadBase64(path)</code></th>
+                <td data-label="Category">Filesystem Read</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.read</span></td>
+                <td data-label="Returns"><code>string|nil</code></td>
+                <td data-label="Behavior">Contents of the file at path as Base64, for binary files; nil when it does not exist.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>fsWriteBase64(path, data)</code></th>
+                <td data-label="Category">Filesystem Write</td>
+                <td data-label="Access"><span class="badge badge-cap">fs.write</span></td>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Writes Base64-decoded data to path, for binary files.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>emitEvent(payload?)</code></th>
+                <td data-label="Category">Host Events</td>
+                <td data-label="Access"><span class="badge badge-cap">events</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Sends an event to the host.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>pollEvent()</code></th>
+                <td data-label="Category">Host Events</td>
+                <td data-label="Access"><span class="badge badge-cap">events</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Next queued event, or nil.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>notifyWindow(payload)</code></th>
+                <td data-label="Category">Window Messaging</td>
+                <td data-label="Access"><span class="badge badge-cap">window</span></td>
+                <td data-label="Returns"><code>nil</code></td>
+                <td data-label="Behavior">Sends payload to the app's open windows as an SDK script.event (progress, results of a service).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>ipcSetContext(deviceId, processId)</code></th>
+                <td data-label="Category">PulsarOS IPC</td>
+                <td data-label="Access"><span class="badge badge-cap">ipc</span></td>
+                <td data-label="Returns"><code>nil</code></td>
+                <td data-label="Behavior">Sets the device and process used by ipcSend.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>ipcSend(channel, op, payload)</code></th>
+                <td data-label="Category">PulsarOS IPC</td>
+                <td data-label="Access"><span class="badge badge-cap">ipc</span></td>
+                <td data-label="Returns"><code>any</code></td>
+                <td data-label="Behavior">Sends a PulsarOS IPC message; subject to the app's allowed channels and operations.</td>
+              </tr>
+<!-- gen:api-rows:end -->
             </tbody>
           </table>
           <div class="empty-state" id="api-empty-state" hidden>
@@ -672,11 +1582,55 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
     <section class="band reveal" id="quickstart">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow">Developer Workflow</span>
-          <h2>Compile, inspect, embed, and verify.</h2>
+          <span class="eyebrow">Onboarding &amp; Developer Workflow</span>
+          <h2>From zero to a sandboxed PulsarOS app in 7 steps.</h2>
           <p class="lead">
-            Compile <code>.puls</code> files or module graphs with Bun, inspect bundles on <code>vmrun</code>, or embed <code>github.com/PulsarDynamics/pulsarscript/vm</code> directly in Go.
+            Follow the guided <strong>Disk Peek</strong> walkthrough or compile <code>.puls</code> module graphs with Bun, inspect bundles on <code>vmrun</code>, and embed <code>github.com/PulsarDynamics/pulsarscript/vm</code> in Go.
           </p>
+        </div>
+
+        <ol class="onboarding-steps" aria-label="Seven-step onboarding journey">
+          <li class="onboarding-step">
+            <span class="onboarding-step-num">01 · Install</span>
+            <strong>Install Toolchain</strong>
+            <span><code>bun install</code> + Go 1.24+ for <code>vm/</code></span>
+          </li>
+          <li class="onboarding-step">
+            <span class="onboarding-step-num">02 · Create Project</span>
+            <strong>Scaffold Layout</strong>
+            <span><code>AppManifest.json</code>, <code>scripts/</code>, <code>ui/</code></span>
+          </li>
+          <li class="onboarding-step">
+            <span class="onboarding-step-num">03 · Write Script</span>
+            <strong>Register Handlers</strong>
+            <span>Use <code>@handler</code>, <code>@on</code>, and core APIs</span>
+          </li>
+          <li class="onboarding-step">
+            <span class="onboarding-step-num">04 · Manifest</span>
+            <strong>Declare Scopes</strong>
+            <span>Least-privilege <code>permissions.scopes</code></span>
+          </li>
+          <li class="onboarding-step">
+            <span class="onboarding-step-num">05 · Format &amp; Lint</span>
+            <strong>Static Checks</strong>
+            <span><code>bun run fmt</code> &amp; <code>bun run lint</code></span>
+          </li>
+          <li class="onboarding-step">
+            <span class="onboarding-step-num">06 · Compile</span>
+            <strong>Emit Bytecode v4</strong>
+            <span><code>compile.ts -g -s</code> with source maps</span>
+          </li>
+          <li class="onboarding-step">
+            <span class="onboarding-step-num">07 · Test &amp; Integrate</span>
+            <strong>Debug &amp; Embed</strong>
+            <span><code>vmrun -debug</code>, Studio WASM, or Go VM</span>
+          </li>
+        </ol>
+
+        <div class="onboarding-cta-row">
+          <a class="btn btn-primary" href="./docs.html#first-app">Start the First-App Guide (Disk Peek)</a>
+          <a class="btn btn-secondary" href="./docs.html#ai-guide">AI Coding Agent Guide</a>
+          <a class="btn btn-secondary" href="./docs/errors.md">Error Reference</a>
         </div>
 
         <div class="tabs" data-tabs="quickstart">
@@ -837,6 +1791,27 @@ cd vm &amp;&amp; go test -fuzz=FuzzLoadModuleAndRun -fuzztime=30s</code></pre>
             </div>
           </details>
         </div>
+
+        <aside class="ai-resources-box" aria-label="Machine-readable and AI agent resources">
+          <div>
+            <span class="eyebrow">AI Agent &amp; Machine-Readable Endpoints</span>
+            <h3>Direct Markdown, JSON Schemas, and <code>llms.txt</code></h3>
+            <p class="lead">
+              Retrieve the full specification, API registry, manifest schema, opcodes, runtime limits, and error codes without browser rendering.
+            </p>
+          </div>
+          <div class="ai-links-grid">
+            <a class="ai-resource-link" href="./llms.txt"><code>/llms.txt</code><span>Structured AI index &amp; entry points</span></a>
+            <a class="ai-resource-link" href="./llms-full.txt"><code>/llms-full.txt</code><span>Full single-file documentation bundle</span></a>
+            <a class="ai-resource-link" href="./docs/ai-guide.md"><code>/docs/ai-guide.md</code><span>JS-to-PulsarScript coding guide</span></a>
+            <a class="ai-resource-link" href="./docs/errors.md"><code>/docs/errors.md</code><span>Compile, lint, and runtime error codes</span></a>
+            <a class="ai-resource-link" href="./schemas/version-metadata.json"><code>/schemas/version-metadata.json</code><span>Compatibility &amp; version contract</span></a>
+            <a class="ai-resource-link" href="./schemas/hostapi.json"><code>/schemas/hostapi.json</code><span>100-function registry (JSON)</span></a>
+            <a class="ai-resource-link" href="./schemas/app-manifest.schema.json"><code>/schemas/app-manifest.schema.json</code><span>AppManifest JSON Schema</span></a>
+            <a class="ai-resource-link" href="./schemas/bytecode-opcodes.json"><code>/schemas/bytecode-opcodes.json</code><span>53 Bytecode v4 opcodes (JSON)</span></a>
+            <a class="ai-resource-link" href="./schemas/runtime-limits.json"><code>/schemas/runtime-limits.json</code><span>VM step, time &amp; heap limits (JSON)</span></a>
+          </div>
+        </aside>
       </div>
     </section>
   </main>
@@ -850,11 +1825,15 @@ cd vm &amp;&amp; go test -fuzz=FuzzLoadModuleAndRun -fuzztime=30s</code></pre>
         </div>
       </div>
       <ul class="footer-links">
+        <li><a href="./docs.html#first-app">First-App Guide</a></li>
         <li><a href="./docs.html#decorators">Decorators Guide</a></li>
-        <li><a href="../SPEC.md">SPEC.md</a></li>
-        <li><a href="../QUICK_REFERENCE.md">QUICK_REFERENCE.md</a></li>
-        <li><a href="../vm/hostapi.json">vm/hostapi.json</a></li>
-        <li><a href="../examples/file-manager-reference.puls">file-manager-reference.puls</a></li>
+        <li><a href="./docs/spec.md">SPEC.md</a></li>
+        <li><a href="./docs/security.md">Security Model</a></li>
+        <li><a href="./docs/errors.md">Error Reference</a></li>
+        <li><a href="./docs/ai-guide.md">AI Guide</a></li>
+        <li><a href="./schemas/hostapi.json">vm/hostapi.json</a></li>
+        <li><a href="./docs/examples/file-manager-reference.puls">file-manager-reference.puls</a></li>
+        <li><a href="./llms.txt">llms.txt</a></li>
       </ul>
     </div>
   </footer>
