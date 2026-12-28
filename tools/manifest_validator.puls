@@ -1,0 +1,471 @@
+// AppManifest.json validator and discovery helpers matching tools/manifest-validator.ts (APP-04).
+
+import { normalizePath, pathDirname, pathJoin } from "../compiler/linker.puls";
+
+export const ALLOWED_MANIFEST_SCOPES = {
+  "fs.read": true,
+  "fs.write": true,
+  "fs.user": true,
+  kv: true,
+  events: true,
+  window: true,
+  ipc: true
+};
+
+export const HOSTAPI_CAPABILITIES = {
+  "fs.read": true,
+  "fs.write": true,
+  kv: true,
+  events: true,
+  window: true,
+  ipc: true
+};
+
+const ROOT_KEYS = {
+  "$schema": true,
+  id: true,
+  name: true,
+  version: true,
+  description: true,
+  author: true,
+  icon: true,
+  sdkVersion: true,
+  ui: true,
+  script: true,
+  permissions: true,
+  fileTypes: true
+};
+
+const WINDOW_KEYS = { width: true, height: true, minWidth: true, minHeight: true, resizable: true };
+
+const SCRIPT_KEYS = { bundle: true, source: true, handlers: true };
+
+const HANDLER_KEYS = { name: true, mode: true, description: true };
+
+const FILETYPE_KEYS = { extensions: true, mimeTypes: true, role: true, description: true };
+
+function isLowerAlnum(ch) {
+  return (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9");
+}
+
+function isDigit(ch) {
+  return ch >= "0" && ch <= "9";
+}
+
+function isLetter(ch) {
+  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch == "_";
+}
+
+function isPrereleaseChar(ch) {
+  return (ch >= "0" && ch <= "9") || (ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z") || ch == "." || ch == "-";
+}
+
+function isAllDigits(s) {
+  if (len(s) == 0) {
+    return false;
+  }
+  var chars = split(s, "");
+  for (var i = 0; i < len(chars); i += 1) {
+    if (!isDigit(chars[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Mirrors /^[a-z0-9]+([.-][a-z0-9]+)+$/
+function isValidAppId(s) {
+  if (typeOf(s) != "string" || len(s) < 3 || len(s) > 128) {
+    return false;
+  }
+  var chars = split(s, "");
+  var segLen = 0;
+  var sepCount = 0;
+  for (var i = 0; i < len(chars); i += 1) {
+    var ch = chars[i];
+    if (isLowerAlnum(ch)) {
+      segLen += 1;
+    } else if (ch == "." || ch == "-") {
+      if (segLen == 0) {
+        return false;
+      }
+      segLen = 0;
+      sepCount += 1;
+    } else {
+      return false;
+    }
+  }
+  return sepCount >= 1 && segLen > 0;
+}
+
+// Mirrors /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/
+function isValidSemver(s) {
+  if (typeOf(s) != "string" || len(s) == 0) {
+    return false;
+  }
+  var core = s;
+  var dashIdx = indexOf(s, "-");
+  if (dashIdx >= 0) {
+    core = substr(s, 0, dashIdx);
+    var pre = substr(s, dashIdx + 1, len(s) - dashIdx - 1);
+    if (len(pre) == 0) {
+      return false;
+    }
+    var preChars = split(pre, "");
+    for (var pi = 0; pi < len(preChars); pi += 1) {
+      if (!isPrereleaseChar(preChars[pi])) {
+        return false;
+      }
+    }
+  }
+  var parts = split(core, ".");
+  if (len(parts) != 3) {
+    return false;
+  }
+  return isAllDigits(parts[0]) && isAllDigits(parts[1]) && isAllDigits(parts[2]);
+}
+
+// Mirrors /^[A-Za-z_][A-Za-z0-9_]*$/
+function isValidIdent(s) {
+  if (typeOf(s) != "string" || len(s) == 0) {
+    return false;
+  }
+  var chars = split(s, "");
+  if (!isLetter(chars[0])) {
+    return false;
+  }
+  for (var i = 1; i < len(chars); i += 1) {
+    if (!isLetter(chars[i]) && !isDigit(chars[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Mirrors /^(?!\/)(?!.*\.\.).+$/
+function isValidRelPath(s) {
+  if (typeOf(s) != "string" || len(s) == 0) {
+    return false;
+  }
+  if (startsWith(s, "/") || indexOf(s, "..") >= 0) {
+    return false;
+  }
+  return true;
+}
+
+// Mirrors /^\.[a-z0-9]+$/
+function isValidExt(s) {
+  if (typeOf(s) != "string" || len(s) < 2 || !startsWith(s, ".")) {
+    return false;
+  }
+  var chars = split(s, "");
+  for (var i = 1; i < len(chars); i += 1) {
+    if (!isLowerAlnum(chars[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function checkWinDim(winObj, field, minVal, errors) {
+  if (!objHas(winObj, field)) {
+    return errors;
+  }
+  var val = objGet(winObj, field);
+  if (typeOf(val) != "number" || !isInteger(val) || val < minVal || val > 4096) {
+    errors[len(errors)] = "ui.window." + field + " must be an integer between " + string(minVal) + " and 4096";
+  }
+  return errors;
+}
+
+export function validateManifest(manifest) {
+  var errors = [];
+  if (typeOf(manifest) != "object") {
+    return { valid: false, errors: ["manifest root must be a JSON object"] };
+  }
+
+  var rootKeys = objKeys(manifest);
+  for (var rki = 0; rki < len(rootKeys); rki += 1) {
+    var rk = rootKeys[rki];
+    if (!objHas(ROOT_KEYS, rk)) {
+      errors[len(errors)] = "unexpected property '" + rk + "' at root";
+    }
+  }
+
+  var idVal = objGet(manifest, "id");
+  if (!isValidAppId(idVal)) {
+    errors[len(errors)] = "id must be a reverse-DNS/dotted lowercase identifier (3..128 chars)";
+  }
+
+  var nameVal = objGet(manifest, "name");
+  if (typeOf(nameVal) != "string" || len(nameVal) < 1 || len(nameVal) > 80) {
+    errors[len(errors)] = "name must be a non-empty string (1..80 chars)";
+  }
+
+  var verVal = objGet(manifest, "version");
+  if (!isValidSemver(verVal)) {
+    errors[len(errors)] = "version must be a semantic version (MAJOR.MINOR.PATCH)";
+  }
+
+  if (objHas(manifest, "description")) {
+    var descVal = objGet(manifest, "description");
+    if (typeOf(descVal) != "string" || len(descVal) > 500) {
+      errors[len(errors)] = "description must be a string up to 500 chars";
+    }
+  }
+
+  if (objHas(manifest, "author")) {
+    var authVal = objGet(manifest, "author");
+    if (typeOf(authVal) != "string" || len(authVal) < 1 || len(authVal) > 120) {
+      errors[len(errors)] = "author must be a non-empty string up to 120 chars";
+    }
+  }
+
+  if (objHas(manifest, "icon")) {
+    var iconVal = objGet(manifest, "icon");
+    if (typeOf(iconVal) != "string" || len(iconVal) < 1) {
+      errors[len(errors)] = "icon must be a non-empty string";
+    }
+  }
+
+  if (objHas(manifest, "sdkVersion")) {
+    var sdkVal = objGet(manifest, "sdkVersion");
+    if (!isValidSemver(sdkVal)) {
+      errors[len(errors)] = "sdkVersion must be a semantic version";
+    }
+  }
+
+  // ui
+  var uiVal = objGet(manifest, "ui");
+  if (typeOf(uiVal) != "object") {
+    errors[len(errors)] = "ui must be an object";
+  } else {
+    var uiKeys = objKeys(uiVal);
+    for (var uki = 0; uki < len(uiKeys); uki += 1) {
+      var uk = uiKeys[uki];
+      if (uk != "entry" && uk != "window") {
+        errors[len(errors)] = "ui contains unexpected property '" + uk + "'";
+      }
+    }
+    if (!isValidRelPath(objGet(uiVal, "entry"))) {
+      errors[len(errors)] = "ui.entry must be a non-empty relative path without '..'";
+    }
+    if (objHas(uiVal, "window")) {
+      var winVal = objGet(uiVal, "window");
+      if (typeOf(winVal) != "object") {
+        errors[len(errors)] = "ui.window must be an object";
+      } else {
+        var wKeys = objKeys(winVal);
+        for (var wki = 0; wki < len(wKeys); wki += 1) {
+          var wk = wKeys[wki];
+          if (!objHas(WINDOW_KEYS, wk)) {
+            errors[len(errors)] = "ui.window contains unexpected property '" + wk + "'";
+          }
+        }
+        errors = checkWinDim(winVal, "width", 160, errors);
+        errors = checkWinDim(winVal, "height", 120, errors);
+        errors = checkWinDim(winVal, "minWidth", 120, errors);
+        errors = checkWinDim(winVal, "minHeight", 100, errors);
+        if (objHas(winVal, "resizable") && typeOf(objGet(winVal, "resizable")) != "boolean") {
+          errors[len(errors)] = "ui.window.resizable must be a boolean";
+        }
+      }
+    }
+  }
+
+  // script
+  if (objHas(manifest, "script")) {
+    var scriptVal = objGet(manifest, "script");
+    if (typeOf(scriptVal) != "object") {
+      errors[len(errors)] = "script must be an object";
+    } else {
+      var sKeys = objKeys(scriptVal);
+      for (var ski = 0; ski < len(sKeys); ski += 1) {
+        var sk = sKeys[ski];
+        if (!objHas(SCRIPT_KEYS, sk)) {
+          errors[len(errors)] = "script contains unexpected property '" + sk + "'";
+        }
+      }
+      if (!isValidRelPath(objGet(scriptVal, "bundle"))) {
+        errors[len(errors)] = "script.bundle must be a non-empty relative path without '..'";
+      }
+      if (objHas(scriptVal, "source") && !isValidRelPath(objGet(scriptVal, "source"))) {
+        errors[len(errors)] = "script.source must be a non-empty relative path without '..'";
+      }
+      var handlersVal = objGet(scriptVal, "handlers");
+      if (typeOf(handlersVal) != "array" || len(handlersVal) == 0) {
+        errors[len(errors)] = "script.handlers must be a non-empty array";
+      } else {
+        for (var hi = 0; hi < len(handlersVal); hi += 1) {
+          var h = handlersVal[hi];
+          if (typeOf(h) != "object") {
+            errors[len(errors)] = "script.handlers[" + string(hi) + "] must be an object";
+            continue;
+          }
+          var hKeys = objKeys(h);
+          for (var hki = 0; hki < len(hKeys); hki += 1) {
+            var hk = hKeys[hki];
+            if (!objHas(HANDLER_KEYS, hk)) {
+              errors[len(errors)] = "script.handlers[" + string(hi) + "] contains unexpected property '" + hk + "'";
+            }
+          }
+          if (!isValidIdent(objGet(h, "name"))) {
+            errors[len(errors)] = "script.handlers[" + string(hi) + "].name must be a valid identifier";
+          }
+          var modeVal = objGet(h, "mode");
+          if (modeVal != "rpc" && modeVal != "service") {
+            errors[len(errors)] = "script.handlers[" + string(hi) + "].mode must be 'rpc' or 'service'";
+          }
+          if (objHas(h, "description") && typeOf(objGet(h, "description")) != "string") {
+            errors[len(errors)] = "script.handlers[" + string(hi) + "].description must be a string";
+          }
+        }
+      }
+    }
+  }
+
+  // permissions
+  var permsVal = objGet(manifest, "permissions");
+  if (typeOf(permsVal) != "object") {
+    errors[len(errors)] = "permissions must be an object";
+  } else {
+    var pKeys = objKeys(permsVal);
+    for (var pki = 0; pki < len(pKeys); pki += 1) {
+      var pk = pKeys[pki];
+      if (pk != "scopes") {
+        errors[len(errors)] = "permissions contains unexpected property '" + pk + "'";
+      }
+    }
+    var scopesVal = objGet(permsVal, "scopes");
+    if (typeOf(scopesVal) != "array") {
+      errors[len(errors)] = "permissions.scopes must be an array";
+    } else {
+      var seen = {};
+      for (var sci = 0; sci < len(scopesVal); sci += 1) {
+        var sc = scopesVal[sci];
+        if (typeOf(sc) != "string" || !objHas(ALLOWED_MANIFEST_SCOPES, sc)) {
+          errors[len(errors)] = "unknown permission scope '" + string(sc) + "'";
+          continue;
+        }
+        if (objHas(seen, sc)) {
+          errors[len(errors)] = "duplicate permission scope '" + sc + "'";
+        }
+        seen[sc] = true;
+      }
+    }
+  }
+
+  // fileTypes
+  if (objHas(manifest, "fileTypes")) {
+    var ftVal = objGet(manifest, "fileTypes");
+    if (typeOf(ftVal) != "array") {
+      errors[len(errors)] = "fileTypes must be an array";
+    } else {
+      for (var fti = 0; fti < len(ftVal); fti += 1) {
+        var ft = ftVal[fti];
+        if (typeOf(ft) != "object") {
+          errors[len(errors)] = "fileTypes[" + string(fti) + "] must be an object";
+          continue;
+        }
+        var ftKeys = objKeys(ft);
+        for (var ftki = 0; ftki < len(ftKeys); ftki += 1) {
+          var ftk = ftKeys[ftki];
+          if (!objHas(FILETYPE_KEYS, ftk)) {
+            errors[len(errors)] = "fileTypes[" + string(fti) + "] contains unexpected property '" + ftk + "'";
+          }
+        }
+        var extsVal = objGet(ft, "extensions");
+        if (typeOf(extsVal) != "array" || len(extsVal) == 0) {
+          errors[len(errors)] = "fileTypes[" + string(fti) + "].extensions must be a non-empty array";
+        } else {
+          for (var exi = 0; exi < len(extsVal); exi += 1) {
+            var ext = extsVal[exi];
+            if (!isValidExt(ext)) {
+              errors[len(errors)] = "fileTypes[" + string(fti) + "] invalid extension '" + string(ext) + "'";
+            }
+          }
+        }
+        if (objHas(ft, "mimeTypes")) {
+          var mimes = objGet(ft, "mimeTypes");
+          if (typeOf(mimes) != "array") {
+            errors[len(errors)] = "fileTypes[" + string(fti) + "].mimeTypes must be an array of MIME strings";
+          } else {
+            for (var mi = 0; mi < len(mimes); mi += 1) {
+              var mv = mimes[mi];
+              if (typeOf(mv) != "string" || len(mv) < 3) {
+                errors[len(errors)] = "fileTypes[" + string(fti) + "].mimeTypes must be an array of MIME strings";
+                break;
+              }
+            }
+          }
+        }
+        if (objHas(ft, "role")) {
+          var roleVal = objGet(ft, "role");
+          if (roleVal != "viewer" && roleVal != "editor") {
+            errors[len(errors)] = "fileTypes[" + string(fti) + "].role must be 'viewer' or 'editor'";
+          }
+        }
+        if (objHas(ft, "description") && typeOf(objGet(ft, "description")) != "string") {
+          errors[len(errors)] = "fileTypes[" + string(fti) + "].description must be a string";
+        }
+      }
+    }
+  }
+
+  return { valid: len(errors) == 0, errors: errors };
+}
+
+export function findManifestForFile(filePath, stopDir) {
+  var absFile = normalizePath(filePath);
+  var boundary = stopDir != nil && stopDir != "" ? normalizePath(stopDir) : nil;
+  var dir = pathDirname(absFile);
+
+  for (var depth = 0; depth < 3; depth += 1) {
+    var candidate = pathJoin(dir, "AppManifest.json");
+    if (fsExists(candidate)) {
+      var raw = fsRead(candidate);
+      if (raw != nil) {
+        return { path: candidate, manifest: jsonParse(raw) };
+      }
+    }
+    if (boundary != nil && dir == boundary) {
+      break;
+    }
+    var parent = pathDirname(dir);
+    if (parent == dir) {
+      break;
+    }
+    dir = parent;
+  }
+
+  return nil;
+}
+
+export function extractManifestScopes(manifest) {
+  var scopes = {};
+  if (typeOf(manifest) != "object") {
+    return scopes;
+  }
+  var perms = objGet(manifest, "permissions");
+  if (typeOf(perms) == "object") {
+    var pScopes = objGet(perms, "scopes");
+    if (typeOf(pScopes) == "array") {
+      for (var i = 0; i < len(pScopes); i += 1) {
+        var s = pScopes[i];
+        if (typeOf(s) == "string") {
+          scopes[s] = true;
+        }
+      }
+    }
+  }
+  var caps = objGet(manifest, "capabilities");
+  if (typeOf(caps) == "array") {
+    for (var j = 0; j < len(caps); j += 1) {
+      var c = caps[j];
+      if (typeOf(c) == "string") {
+        scopes[c] = true;
+      }
+    }
+  }
+  return scopes;
+}

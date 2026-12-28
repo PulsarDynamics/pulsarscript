@@ -1,0 +1,99 @@
+{
+  "RPC Handler (@handler)": {
+    "prefix": "handler",
+    "body": [
+      "@handler(\"${1:handlerName}\")",
+      "function ${2:handleRequest}(${3:arg}) {",
+      "  $0",
+      "}"
+    ],
+    "description": "Declare an RPC handler using the built-in @handler decorator."
+  },
+  "Event Listener (@on)": {
+    "prefix": "on",
+    "body": [
+      "@on(\"${1:event.name}\")",
+      "function ${2:onEvent}(${3:payload}) {",
+      "  $0",
+      "}"
+    ],
+    "description": "Declare an event listener using the built-in @on decorator."
+  },
+  "Register Handler": {
+    "prefix": "reg",
+    "body": [
+      "registerHandler(\"${1:handlerName}\", function(${2:arg}) {",
+      "  $0",
+      "});"
+    ],
+    "description": "Register a top-level RPC handler closure."
+  },
+  "Import pulsar:decorators": {
+    "prefix": "impdec",
+    "body": [
+      "import { ${1:memoize, createDecorator, compose} } from \"pulsar:decorators\";"
+    ],
+    "description": "Import helpers from the standard pulsar:decorators module."
+  },
+  "Import Relative Module": {
+    "prefix": "imp",
+    "body": [
+      "import { ${2:symbol} } from \"./${1:module}.puls\";"
+    ],
+    "description": "Import symbols from a relative .puls module."
+  },
+  "Function Declaration": {
+    "prefix": "fn",
+    "body": [
+      "function ${1:name}(${2:params}) {",
+      "  $0",
+      "}"
+    ],
+    "description": "Declare a PulsarScript function."
+  },
+  "Export Function": {
+    "prefix": "efn",
+    "body": [
+      "export function ${1:name}(${2:params}) {",
+      "  $0",
+      "}"
+    ],
+    "description": "Declare an exported PulsarScript function."
+  },
+  "For...of Loop": {
+    "prefix": "forof",
+    "body": [
+      "for (var ${1:item} of ${2:items}) {",
+      "  $0",
+      "}"
+    ],
+    "description": "Iterate over an array, object keys, or string characters."
+  },
+  "Try / Catch": {
+    "prefix": "tryc",
+    "body": [
+      "try {",
+      "  $1",
+      "} catch (${2:err}) {",
+      "  $0",
+      "}"
+    ],
+    "description": "Catchable runtime error handling block."
+  },
+  "Custom Decorator": {
+    "prefix": "cdec",
+    "body": [
+      "import { createDecorator } from \"pulsar:decorators\";",
+      "",
+      "const ${1:myDecorator} = createDecorator(function(${2:...opts}) {",
+      "  return function(fn, ctx) {",
+      "    return function(...args) {",
+      "      $0",
+      "      return callApply(fn, args);",
+      "    };",
+      "  };",
+      "});"
+    ],
+    "description": "Create a custom reusable decorator with createDecorator and callApply."
+  }
+}

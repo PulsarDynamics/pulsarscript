@@ -1,0 +1,743 @@
+// Static linter matching tools/linter.ts (DX-02).
+
+import { parseSourceWithFile } from "../compiler/parser.puls";
+import { classifyBuiltinDecorator } from "../compiler/ast.puls";
+import { loadHostRegistry, lookupHostFunction, arityError } from "../compiler/hostapi.puls";
+import { extractManifestScopes, findManifestForFile } from "./manifest_validator.puls";
+
+var LT_DIAGS = [];
+var LT_SYMBOLS = [];
+var LT_SCOPES = [];
+var LT_CURRENT_SCOPE_ID = 0;
+var LT_ROOT_SCOPE_ID = 0;
+var LT_CURRENT_FN_OWNERS = {};
+var LT_REGISTRY = nil;
+var LT_MANIFEST_SCOPES = nil;
+var LT_FILE_PATH = nil;
+
+function hasProp(obj, key) {
+  return obj != nil && objHas(obj, key) && objGet(obj, key) != nil;
+}
+
+function addDiag(rule, severity, message, line, column, endColumn) {
+  var d = {
+    rule: rule,
+    severity: severity,
+    message: message,
+    line: line,
+    column: column,
+    endColumn: endColumn,
+    file: LT_FILE_PATH
+  };
+  LT_DIAGS[len(LT_DIAGS)] = d;
+}
+
+function pushScope(parentId) {
+  var id = len(LT_SCOPES);
+  LT_SCOPES[id] = { id: id, parentId: parentId, symbols: {} };
+  return id;
+}
+
+function scopeLookup(scopeId, name) {
+  var cur = scopeId;
+  while (cur >= 0) {
+    var sc = LT_SCOPES[cur];
+    if (objHas(sc.symbols, name)) {
+      return objGet(sc.symbols, name);
+    }
+    cur = sc.parentId;
+  }
+  return -1;
+}
+
+function scopeLookupEnclosing(scopeId, name) {
+  var sc = LT_SCOPES[scopeId];
+  if (sc.parentId < 0) {
+    return -1;
+  }
+  return scopeLookup(sc.parentId, name);
+}
+
+function declareSym(scopeId, tok, kind, exported, arity) {
+  var name = tok.lexeme;
+  var sc = LT_SCOPES[scopeId];
+  if (objHas(sc.symbols, name)) {
+    return objGet(sc.symbols, name);
+  }
+
+  var col = hasProp(tok, "column") ? tok.column : 1;
+  var endCol = hasProp(tok, "endColumn") ? tok.endColumn : col + max(1, len(name));
+
+  var shadowedId = scopeLookupEnclosing(scopeId, name);
+  if (shadowedId >= 0 && !startsWith(name, "_")) {
+    var sh = LT_SYMBOLS[shadowedId];
+    addDiag(
+      "no-shadow",
+      "warning",
+      "'" + name + "' shadows a " + sh.kind + " declared on line " + string(sh.line) + ".",
+      tok.line,
+      col,
+      endCol
+    );
+  }
+
+  var symId = len(LT_SYMBOLS);
+  LT_SYMBOLS[symId] = {
+    id: symId,
+    name: name,
+    kind: kind,
+    line: tok.line,
+    column: col,
+    endColumn: endCol,
+    used: false,
+    exported: exported,
+    arity: arity,
+    variadic: false,
+    decorated: false,
+    deprecatedMessage: nil,
+    scopeId: scopeId
+  };
+
+  var scSyms = sc.symbols;
+  scSyms[name] = symId;
+  sc.symbols = scSyms;
+  LT_SCOPES[scopeId] = sc;
+  return symId;
+}
+
+function markUsed(name) {
+  var symId = scopeLookup(LT_CURRENT_SCOPE_ID, name);
+  if (symId >= 0) {
+    if (!objHas(LT_CURRENT_FN_OWNERS, string(symId))) {
+      var sym = LT_SYMBOLS[symId];
+      sym.used = true;
+      LT_SYMBOLS[symId] = sym;
+    }
+    return symId;
+  }
+  return -1;
+}
+
+function setSymFlag(symId, field, value) {
+  var sym = LT_SYMBOLS[symId];
+  LT_SYMBOLS[symId] = objSet(sym, field, value);
+}
+
+function isFalseShadow(_name) {
+  return false;
+}
+
+function isCurrentShadowed(name) {
+  return scopeLookup(LT_CURRENT_SCOPE_ID, name) >= 0;
+}
+
+function stmtTerminates(stmt) {
+  var k = stmt.kind;
+  if (k == "ReturnStmt" || k == "BreakStmt") {
+    return true;
+  }
+  if (k == "BlockStmt") {
+    for (var i = 0; i < len(stmt.statements); i += 1) {
+      if (stmtTerminates(stmt.statements[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (k == "IfStmt") {
+    return stmt.elseBranch != nil && stmtTerminates(stmt.thenBranch) && stmtTerminates(stmt.elseBranch);
+  }
+  if (k == "TryCatchStmt") {
+    var tryTerm = false;
+    for (var ti = 0; ti < len(stmt.tryBlock); ti += 1) {
+      if (stmtTerminates(stmt.tryBlock[ti])) {
+        tryTerm = true;
+        break;
+      }
+    }
+    if (!tryTerm) {
+      return false;
+    }
+    for (var ci = 0; ci < len(stmt.catchBlock); ci += 1) {
+      if (stmtTerminates(stmt.catchBlock[ci])) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return false;
+}
+
+function tokenPosition(stmt) {
+  var k = stmt.kind;
+  if (k == "VarStmt" || k == "FunctionStmt" || k == "ForOfStmt") {
+    return {
+      line: stmt.name.line,
+      column: hasProp(stmt.name, "column") ? stmt.name.column : 1
+    };
+  }
+  if (k == "ReturnStmt" || k == "BreakStmt" || k == "ImportStmt" || k == "ExportStmt") {
+    return {
+      line: stmt.keyword.line,
+      column: hasProp(stmt.keyword, "column") ? stmt.keyword.column : 1
+    };
+  }
+  return { line: hasProp(stmt, "line") ? stmt.line : 1, column: 1 };
+}
+
+function recordDecoratedMeta(symId, fnStmt) {
+  if (fnStmt.restParam != nil) {
+    setSymFlag(symId, "variadic", true);
+  }
+  if (len(fnStmt.decorators) > 0) {
+    setSymFlag(symId, "decorated", true);
+  }
+  for (var di = 0; di < len(fnStmt.decorators); di += 1) {
+    var m = classifyBuiltinDecorator(fnStmt.decorators[di], isFalseShadow);
+    if (m.kind == "deprecated") {
+      var depMsg = m.messageExpr != nil && m.messageExpr.kind == "Literal" && typeOf(m.messageExpr.value) == "string" ? m.messageExpr.value : "";
+      setSymFlag(symId, "deprecatedMessage", depMsg);
+    }
+  }
+}
+
+function walkExpr(expr) {
+  if (expr == nil) {
+    return;
+  }
+  var k = expr.kind;
+  if (k == "Literal" || k == "ErrorExpr") {
+    return;
+  }
+  if (k == "Variable") {
+    markUsed(expr.name.lexeme);
+    return;
+  }
+  if (k == "Assign") {
+    if (hasProp(expr, "compoundOp") && hasProp(expr, "compoundRhs")) {
+      markUsed(expr.name.lexeme);
+      walkExpr(expr.compoundRhs);
+    } else {
+      walkExpr(expr.value);
+    }
+    return;
+  }
+  if (k == "SetIndex") {
+    var cur = expr.target;
+    while (cur != nil && cur.kind == "IndexExpr") {
+      walkExpr(cur.index);
+      cur = cur.object;
+    }
+    if (cur != nil && cur.kind == "Variable") {
+      if (hasProp(expr, "operator")) {
+        markUsed(cur.name.lexeme);
+      }
+    } else {
+      walkExpr(cur);
+    }
+    walkExpr(expr.value);
+    return;
+  }
+  if (k == "Binary") {
+    walkExpr(expr.left);
+    walkExpr(expr.right);
+    return;
+  }
+  if (k == "Unary") {
+    walkExpr(expr.right);
+    return;
+  }
+  if (k == "Grouping") {
+    walkExpr(expr.expression);
+    return;
+  }
+  if (k == "TernaryExpr") {
+    walkExpr(expr.condition);
+    walkExpr(expr.thenBranch);
+    walkExpr(expr.elseBranch);
+    return;
+  }
+  if (k == "ArrayExpr") {
+    for (var ai = 0; ai < len(expr.elements); ai += 1) {
+      walkExpr(expr.elements[ai]);
+    }
+    return;
+  }
+  if (k == "ObjectExpr") {
+    for (var oi = 0; oi < len(expr.properties); oi += 1) {
+      walkExpr(expr.properties[oi].value);
+    }
+    return;
+  }
+  if (k == "TemplateLiteralExpr") {
+    for (var ti = 0; ti < len(expr.parts); ti += 1) {
+      walkExpr(expr.parts[ti]);
+    }
+    return;
+  }
+  if (k == "IndexExpr") {
+    walkExpr(expr.object);
+    walkExpr(expr.index);
+    return;
+  }
+  if (k == "FunctionExpr") {
+    var prevScope = LT_CURRENT_SCOPE_ID;
+    var selfSymId = -1;
+    if (expr.name != nil) {
+      var nameScope = pushScope(prevScope);
+      selfSymId = declareSym(nameScope, expr.name, "const", false, len(expr.params));
+      LT_CURRENT_SCOPE_ID = nameScope;
+    }
+    var fnScope = pushScope(LT_CURRENT_SCOPE_ID);
+    LT_CURRENT_SCOPE_ID = fnScope;
+    var ownerKey = selfSymId >= 0 ? string(selfSymId) : "";
+    if (selfSymId >= 0) {
+      LT_CURRENT_FN_OWNERS[ownerKey] = true;
+    }
+    for (var pi = 0; pi < len(expr.params); pi += 1) {
+      declareSym(fnScope, expr.params[pi], "param", false, nil);
+    }
+    if (expr.restParam != nil) {
+      declareSym(fnScope, expr.restParam, "param", false, nil);
+    }
+    walkStatementList(expr.body, false);
+    if (selfSymId >= 0) {
+      LT_CURRENT_FN_OWNERS = objDelete(LT_CURRENT_FN_OWNERS, ownerKey);
+    }
+    LT_CURRENT_SCOPE_ID = prevScope;
+    return;
+  }
+  if (k == "Call") {
+    if (expr.callee.kind == "Variable") {
+      var cTok = expr.callee.name;
+      var cName = cTok.lexeme;
+      var cCol = hasProp(cTok, "column") ? cTok.column : 1;
+      var cEnd = hasProp(cTok, "endColumn") ? cTok.endColumn : cCol + max(1, len(cName));
+      var symId = markUsed(cName);
+      if (symId >= 0) {
+        var sym = LT_SYMBOLS[symId];
+        if (sym.deprecatedMessage != nil) {
+          var depMsg = sym.deprecatedMessage != "" ? cName + " is deprecated: " + sym.deprecatedMessage : cName + " is deprecated.";
+          addDiag("deprecated-function", "warning", depMsg, cTok.line, cCol, cEnd);
+        }
+        if (sym.kind == "function" && sym.arity != nil && !sym.decorated) {
+          var gotArgs = len(expr.arguments);
+          var expectedStr = sym.arity == 1 ? "argument" : "arguments";
+          if (sym.variadic) {
+            if (gotArgs < sym.arity) {
+              addDiag(
+                "wrong-arity",
+                "error",
+                "Function '" + cName + "' expects at least " + string(sym.arity) + " " + expectedStr + " but got " + string(gotArgs) + ".",
+                cTok.line,
+                cCol,
+                cEnd
+              );
+            }
+          } else if (gotArgs != sym.arity) {
+            addDiag(
+              "wrong-arity",
+              "error",
+              "Function '" + cName + "' expects " + string(sym.arity) + " " + expectedStr + " but got " + string(gotArgs) + ".",
+              cTok.line,
+              cCol,
+              cEnd
+            );
+          }
+        }
+      } else {
+        var hostFn = LT_REGISTRY != nil ? lookupHostFunction(LT_REGISTRY, cName) : nil;
+        if (hostFn == nil) {
+          addDiag(
+            "no-unknown-host-call",
+            "error",
+            "Unknown host call or function '" + cName + "'.",
+            cTok.line,
+            cCol,
+            cEnd
+          );
+        } else {
+          var aErr = arityError(hostFn, len(expr.arguments));
+          if (aErr != nil) {
+            addDiag("wrong-arity", "error", aErr, cTok.line, cCol, cEnd);
+          }
+          if (hostFn.deprecated != nil && hostFn.deprecated != "") {
+            addDiag(
+              "deprecated-host-call",
+              "warning",
+              hostFn.name + " is deprecated: " + hostFn.deprecated,
+              cTok.line,
+              cCol,
+              cEnd
+            );
+          }
+          if (hostFn.provider == "host" && hostFn.capability != nil && hostFn.capability != "" && LT_MANIFEST_SCOPES != nil) {
+            if (!objHas(LT_MANIFEST_SCOPES, hostFn.capability)) {
+              addDiag(
+                "missing-capability",
+                "error",
+                "'" + hostFn.name + "' requires capability '" + hostFn.capability + "', which is not listed in AppManifest.json permissions.scopes.",
+                cTok.line,
+                cCol,
+                cEnd
+              );
+            }
+          }
+        }
+
+        if (cName == "registerHandler" && len(expr.arguments) >= 2) {
+          var targetArg = expr.arguments[1];
+          if (targetArg.kind == "Literal" && typeOf(targetArg.value) == "string") {
+            var targetSymId = scopeLookup(LT_ROOT_SCOPE_ID, targetArg.value);
+            if (targetSymId >= 0) {
+              setSymFlag(targetSymId, "used", true);
+            }
+          }
+        }
+      }
+    } else {
+      walkExpr(expr.callee);
+    }
+
+    for (var ci = 0; ci < len(expr.arguments); ci += 1) {
+      walkExpr(expr.arguments[ci]);
+    }
+  }
+}
+
+function walkStmt(stmt, isTopLevel) {
+  if (stmt == nil) {
+    return;
+  }
+  var k = stmt.kind;
+  if (k == "BlockStmt") {
+    var prevBlk = LT_CURRENT_SCOPE_ID;
+    LT_CURRENT_SCOPE_ID = pushScope(prevBlk);
+    walkStatementList(stmt.statements, false);
+    LT_CURRENT_SCOPE_ID = prevBlk;
+    return;
+  }
+  if (k == "VarStmt") {
+    if (stmt.initializer != nil) {
+      walkExpr(stmt.initializer);
+    }
+    if (!isTopLevel) {
+      declareSym(LT_CURRENT_SCOPE_ID, stmt.name, stmt.isConst ? "const" : "var", false, nil);
+    }
+    return;
+  }
+  if (k == "FunctionStmt") {
+    var fnSymId = isTopLevel ? scopeLookup(LT_ROOT_SCOPE_ID, stmt.name.lexeme) : declareSym(LT_CURRENT_SCOPE_ID, stmt.name, "function", false, len(stmt.params));
+    if (fnSymId >= 0) {
+      if (stmt.restParam != nil) {
+        setSymFlag(fnSymId, "variadic", true);
+      }
+      for (var di = 0; di < len(stmt.decorators); di += 1) {
+        var m = classifyBuiltinDecorator(stmt.decorators[di], isCurrentShadowed);
+        if (m.kind == "handler") {
+          setSymFlag(fnSymId, "used", true);
+          if (m.nameExpr != nil) {
+            walkExpr(m.nameExpr);
+          }
+        } else if (m.kind == "on") {
+          setSymFlag(fnSymId, "used", true);
+          if (m.eventExpr != nil) {
+            walkExpr(m.eventExpr);
+          }
+        } else if (m.kind == "deprecated") {
+          var depMsg = m.messageExpr != nil && m.messageExpr.kind == "Literal" && typeOf(m.messageExpr.value) == "string" ? m.messageExpr.value : "";
+          setSymFlag(fnSymId, "deprecatedMessage", depMsg);
+          if (m.messageExpr != nil) {
+            walkExpr(m.messageExpr);
+          }
+        } else {
+          setSymFlag(fnSymId, "decorated", true);
+          walkExpr(m.expr);
+        }
+      }
+    }
+
+    var prevFnScope = LT_CURRENT_SCOPE_ID;
+    var fnScope = pushScope(prevFnScope);
+    LT_CURRENT_SCOPE_ID = fnScope;
+    var ownerKey = fnSymId >= 0 ? string(fnSymId) : "";
+    if (fnSymId >= 0) {
+      LT_CURRENT_FN_OWNERS[ownerKey] = true;
+    }
+    for (var pi = 0; pi < len(stmt.params); pi += 1) {
+      declareSym(fnScope, stmt.params[pi], "param", false, nil);
+    }
+    if (stmt.restParam != nil) {
+      declareSym(fnScope, stmt.restParam, "param", false, nil);
+    }
+    walkStatementList(stmt.body, false);
+    if (fnSymId >= 0) {
+      LT_CURRENT_FN_OWNERS = objDelete(LT_CURRENT_FN_OWNERS, ownerKey);
+    }
+    LT_CURRENT_SCOPE_ID = prevFnScope;
+    return;
+  }
+  if (k == "ExpressionStmt" || k == "PrintStmt") {
+    walkExpr(stmt.expression);
+    return;
+  }
+  if (k == "ReturnStmt") {
+    if (stmt.value != nil) {
+      walkExpr(stmt.value);
+    }
+    return;
+  }
+  if (k == "BreakStmt") {
+    return;
+  }
+  if (k == "IfStmt") {
+    walkExpr(stmt.condition);
+    walkStmt(stmt.thenBranch, false);
+    if (stmt.elseBranch != nil) {
+      walkStmt(stmt.elseBranch, false);
+    }
+    return;
+  }
+  if (k == "WhileStmt") {
+    walkExpr(stmt.condition);
+    walkStmt(stmt.body, false);
+    return;
+  }
+  if (k == "ForStmt") {
+    var prevFor = LT_CURRENT_SCOPE_ID;
+    LT_CURRENT_SCOPE_ID = pushScope(prevFor);
+    if (stmt.initializer != nil) {
+      walkStmt(stmt.initializer, false);
+    }
+    if (stmt.condition != nil) {
+      walkExpr(stmt.condition);
+    }
+    if (stmt.increment != nil) {
+      walkExpr(stmt.increment);
+    }
+    walkStmt(stmt.body, false);
+    LT_CURRENT_SCOPE_ID = prevFor;
+    return;
+  }
+  if (k == "ForOfStmt") {
+    walkExpr(stmt.iterable);
+    var prevFo = LT_CURRENT_SCOPE_ID;
+    LT_CURRENT_SCOPE_ID = pushScope(prevFo);
+    declareSym(LT_CURRENT_SCOPE_ID, stmt.name, "var", false, nil);
+    walkStmt(stmt.body, false);
+    LT_CURRENT_SCOPE_ID = prevFo;
+    return;
+  }
+  if (k == "TryCatchStmt") {
+    var prevTry = LT_CURRENT_SCOPE_ID;
+    LT_CURRENT_SCOPE_ID = pushScope(prevTry);
+    walkStatementList(stmt.tryBlock, false);
+    LT_CURRENT_SCOPE_ID = prevTry;
+
+    var catchScope = pushScope(prevTry);
+    LT_CURRENT_SCOPE_ID = catchScope;
+    if (stmt.catchParam != nil) {
+      var catchTok = hasProp(stmt, "catchParamToken") ? stmt.catchParamToken : {
+        type: "IDENTIFIER",
+        lexeme: stmt.catchParam,
+        literal: nil,
+        line: hasProp(stmt, "catchLine") ? stmt.catchLine : 1,
+        column: 1
+      };
+      declareSym(catchScope, catchTok, "catch", false, nil);
+    }
+    walkStatementList(stmt.catchBlock, false);
+    LT_CURRENT_SCOPE_ID = prevTry;
+  }
+}
+
+function walkStatementList(statements, isTopLevel) {
+  var terminated = false;
+  var warnedUnreachable = false;
+  for (var i = 0; i < len(statements); i += 1) {
+    var raw = statements[i];
+    if (raw.kind == "ImportStmt") {
+      continue;
+    }
+    if (raw.kind == "ExportStmt") {
+      if (raw.declaration != nil) {
+        walkStmt(raw.declaration, isTopLevel);
+      } else if (raw.specifiers != nil) {
+        for (var si = 0; si < len(raw.specifiers); si += 1) {
+          var sId = scopeLookup(LT_CURRENT_SCOPE_ID, raw.specifiers[si].local.lexeme);
+          if (sId >= 0) {
+            setSymFlag(sId, "used", true);
+          }
+        }
+      }
+      continue;
+    }
+    if (terminated && !warnedUnreachable) {
+      var pos = tokenPosition(raw);
+      addDiag("unreachable-code", "warning", "Unreachable code.", pos.line, pos.column, nil);
+      warnedUnreachable = true;
+    }
+    walkStmt(raw, isTopLevel);
+    if (stmtTerminates(raw)) {
+      terminated = true;
+    }
+  }
+}
+
+function resolveManifestScopes(opts) {
+  if (opts == nil) {
+    return nil;
+  }
+  if (objHas(opts, "manifest")) {
+    var m = objGet(opts, "manifest");
+    if (m == nil) {
+      return nil;
+    }
+    return extractManifestScopes(m);
+  }
+  if (hasProp(opts, "manifestPath") && opts.manifestPath != "") {
+    var raw = fsRead(opts.manifestPath);
+    if (raw != nil) {
+      return extractManifestScopes(jsonParse(raw));
+    }
+    return nil;
+  }
+  if (hasProp(opts, "filePath") && opts.filePath != "") {
+    var found = findManifestForFile(opts.filePath, nil);
+    if (found != nil) {
+      return extractManifestScopes(found.manifest);
+    }
+  }
+  return nil;
+}
+
+function compareDiags(a, b) {
+  if (a.line != b.line) {
+    return a.line - b.line;
+  }
+  if (a.column != b.column) {
+    return a.column - b.column;
+  }
+  if (a.rule < b.rule) {
+    return -1;
+  }
+  if (a.rule > b.rule) {
+    return 1;
+  }
+  return 0;
+}
+
+export function lintSource(source, opts, defaultRegistry) {
+  var filePath = hasProp(opts, "filePath") && opts.filePath != "" ? opts.filePath : nil;
+  var parsed = parseSourceWithFile(source, filePath);
+  if (!parsed.ok) {
+    var synDiags = [];
+    for (var ei = 0; ei < len(parsed.errors); ei += 1) {
+      var err = parsed.errors[ei];
+      var tok = err.token;
+      synDiags[len(synDiags)] = {
+        rule: "syntax-error",
+        severity: "error",
+        message: err.message,
+        line: hasProp(tok, "line") ? tok.line : 1,
+        column: hasProp(tok, "column") ? tok.column : 1,
+        endColumn: hasProp(tok, "endColumn") ? tok.endColumn : nil,
+        file: filePath
+      };
+    }
+    return synDiags;
+  }
+
+  var registry = defaultRegistry;
+  if (hasProp(opts, "registryJson") && opts.registryJson != "") {
+    registry = loadHostRegistry(opts.registryJson);
+  }
+
+  LT_DIAGS = [];
+  LT_SYMBOLS = [];
+  LT_SCOPES = [];
+  LT_ROOT_SCOPE_ID = pushScope(-1);
+  LT_CURRENT_SCOPE_ID = LT_ROOT_SCOPE_ID;
+  LT_CURRENT_FN_OWNERS = {};
+  LT_REGISTRY = registry;
+  LT_MANIFEST_SCOPES = resolveManifestScopes(opts);
+  LT_FILE_PATH = filePath;
+
+  var stmts = parsed.statements;
+
+  // Pass 1: Hoist top-level bindings.
+  for (var hi = 0; hi < len(stmts); hi += 1) {
+    var raw = stmts[hi];
+    if (raw.kind == "ImportStmt") {
+      for (var ii = 0; ii < len(raw.specifiers); ii += 1) {
+        declareSym(LT_ROOT_SCOPE_ID, raw.specifiers[ii].local, "import", false, nil);
+      }
+      continue;
+    }
+    if (raw.kind == "ExportStmt") {
+      if (raw.declaration != nil) {
+        var decl = raw.declaration;
+        if (decl.kind == "VarStmt") {
+          declareSym(LT_ROOT_SCOPE_ID, decl.name, decl.isConst ? "const" : "var", true, nil);
+        } else if (decl.kind == "FunctionStmt") {
+          var eFnId = declareSym(LT_ROOT_SCOPE_ID, decl.name, "function", true, len(decl.params));
+          recordDecoratedMeta(eFnId, decl);
+        }
+      } else if (raw.specifiers != nil) {
+        for (var xi = 0; xi < len(raw.specifiers); xi += 1) {
+          var expSymId = scopeLookup(LT_ROOT_SCOPE_ID, raw.specifiers[xi].local.lexeme);
+          if (expSymId >= 0) {
+            setSymFlag(expSymId, "used", true);
+            setSymFlag(expSymId, "exported", true);
+          }
+        }
+      }
+      continue;
+    }
+    if (raw.kind == "VarStmt") {
+      declareSym(LT_ROOT_SCOPE_ID, raw.name, raw.isConst ? "const" : "var", false, nil);
+    } else if (raw.kind == "FunctionStmt") {
+      var fnId = declareSym(LT_ROOT_SCOPE_ID, raw.name, "function", false, len(raw.params));
+      recordDecoratedMeta(fnId, raw);
+    }
+  }
+
+  // Pass 2: Walk statements.
+  walkStatementList(stmts, true);
+
+  // Pass 3: Report unused bindings.
+  for (var si = 0; si < len(LT_SYMBOLS); si += 1) {
+    var sym = LT_SYMBOLS[si];
+    if (sym.used || sym.exported || startsWith(sym.name, "_")) {
+      continue;
+    }
+    var kindLabel = "Variable";
+    if (sym.kind == "param") {
+      kindLabel = "Parameter";
+    } else if (sym.kind == "function") {
+      kindLabel = "Function";
+    } else if (sym.kind == "import") {
+      kindLabel = "Imported symbol";
+    } else if (sym.kind == "catch") {
+      kindLabel = "Catch parameter";
+    }
+    addDiag(
+      "no-unused-vars",
+      "warning",
+      kindLabel + " '" + sym.name + "' is declared but never used.",
+      sym.line,
+      sym.column,
+      sym.endColumn
+    );
+  }
+
+  var out = arraySort(LT_DIAGS, compareDiags);
+  LT_DIAGS = [];
+  LT_SYMBOLS = [];
+  LT_SCOPES = [];
+  LT_CURRENT_FN_OWNERS = {};
+  LT_REGISTRY = nil;
+  LT_MANIFEST_SCOPES = nil;
+  LT_FILE_PATH = nil;
+  return out;
+}

@@ -1,6 +1,6 @@
 {
   "name": "pulsarscript",
-  "languageVersion": "1.3.0",
+  "languageVersion": "1.4.0",
   "specVersion": "1.0",
   "bytecodeFormat": "pulsarscript-bytecode",
   "bytecodeVersion": 4,

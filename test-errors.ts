@@ -27,10 +27,10 @@ var x = 10;
 print(y);
 `;
 
-// Test 3: Type error in strict mode
+// Test 3: Runtime type error
 const test3 = `
-print("=== Test 3: Strict Mode Type Error ===");
-var result = 1 + "hello";
+print("=== Test 3: Runtime Type Error ===");
+var result = true + 1;
 print(result);
 `;
 
@@ -81,7 +81,10 @@ function runTest(name: string, source: string, strictMode: boolean = false) {
       statements = parser.parse();
     } catch (error) {
       if (error instanceof ParseError) {
-        console.error(errorReporter.formatError(error.token, error.message, 'Parse'));
+        const list = error.errors && error.errors.length > 0 ? error.errors : [error];
+        for (const e of list) {
+          console.error(errorReporter.formatError(e.token, e.message, 'Parse'));
+        }
         return;
       }
       throw error;
@@ -93,7 +96,10 @@ function runTest(name: string, source: string, strictMode: boolean = false) {
       analyzer.analyze(statements);
     } catch (error) {
       if (error instanceof SemanticError) {
-        console.error(errorReporter.formatError(error.token, error.message, 'Semantic'));
+        const list = error.errors && error.errors.length > 0 ? error.errors : [error];
+        for (const e of list) {
+          console.error(errorReporter.formatError(e.token, e.message, 'Semantic'));
+        }
         return;
       }
       throw error;
@@ -122,7 +128,7 @@ function runTest(name: string, source: string, strictMode: boolean = false) {
 // Run all tests
 runTest("Division by Zero with Call Stack", test1, true);
 runTest("Undefined Variable (Semantic Error)", test2, false);
-runTest("Strict Mode Type Error", test3, true);
+runTest("Runtime Type Error", test3, true);
 runTest("Wrong Number of Arguments", test4, false);
 runTest("Parse Error - Missing Parenthesis", test5, false);
 

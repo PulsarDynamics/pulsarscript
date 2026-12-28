@@ -1,7 +1,7 @@
 # PulsarScript
 
 > Sandboxed scripting language (.puls -> Bytecode v4) and capability-gated Go VM for PulsarOS applications.
-> Version: 1.3.0 · Language SPEC: v1.0 · Bytecode: v4 (loads v0–v4) · 100 functions (80 core, 20 host) · 312 dual-runtime conformance tests.
+> Version: 1.4.0 · Language SPEC: v1.0 · Bytecode: v4 (loads v0–v4) · 100 functions (80 core, 20 host) · 312 dual-runtime conformance tests.
 
 PulsarScript has three layers:
 1. Language: JavaScript-like syntax with explicit semantics (nil and false are the ONLY falsy values; 0 and "" are truthy; D15 Copy-on-Write value semantics; no ++/--, switch, do..while, or arrow functions).

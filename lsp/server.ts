@@ -1,5 +1,7 @@
+import pkg from "../package.json";
 import { LspMessageReader, writeLspMessage, type JsonRpcRequest } from "./protocol";
 import {
+  getCodeActions,
   getCompletions,
   getDefinition,
   getDiagnostics,
@@ -7,11 +9,14 @@ import {
   getFormattingEdits,
   getHover,
   getSignatureHelp,
+  type LspDiagnostic,
   type LspPosition,
+  type LspRange,
 } from "./analysis";
 
 const documents = new Map<string, string>();
 let shutdownRequested = false;
+let configuredManifestPath: string | undefined;
 
 function publishDiagnostics(uri: string, text: string): void {
   writeLspMessage({
@@ -19,9 +24,15 @@ function publishDiagnostics(uri: string, text: string): void {
     method: "textDocument/publishDiagnostics",
     params: {
       uri,
-      diagnostics: getDiagnostics(uri, text),
+      diagnostics: getDiagnostics(uri, text, { manifestPath: configuredManifestPath }),
     },
   });
+}
+
+function republishAllDiagnostics(): void {
+  for (const [uri, text] of documents) {
+    publishDiagnostics(uri, text);
+  }
 }
 
 function handleRequest(msg: JsonRpcRequest): void {
@@ -66,19 +77,31 @@ function handleRequest(msg: JsonRpcRequest): void {
           params: { uri, diagnostics: [] },
         });
       }
+    } else if (method === "workspace/didChangeConfiguration") {
+      const nextManifest = p.settings?.pulsarscript?.manifestPath;
+      if (typeof nextManifest === "string") {
+        configuredManifestPath = nextManifest.trim() ? nextManifest.trim() : undefined;
+        republishAllDiagnostics();
+      }
+    } else if (method === "workspace/didChangeWatchedFiles") {
+      republishAllDiagnostics();
     }
     return;
   }
 
   let result: unknown = null;
   switch (method) {
-    case "initialize":
+    case "initialize": {
+      const initManifest = p.initializationOptions?.manifestPath;
+      if (typeof initManifest === "string" && initManifest.trim()) {
+        configuredManifestPath = initManifest.trim();
+      }
       result = {
         capabilities: {
           textDocumentSync: 1,
           completionProvider: {
             resolveProvider: false,
-            triggerCharacters: [".", "("],
+            triggerCharacters: [".", "(", "@", "\""],
           },
           hoverProvider: true,
           definitionProvider: true,
@@ -87,13 +110,17 @@ function handleRequest(msg: JsonRpcRequest): void {
           },
           documentSymbolProvider: true,
           documentFormattingProvider: true,
+          codeActionProvider: {
+            codeActionKinds: ["quickfix"],
+          },
         },
         serverInfo: {
           name: "pulsarscript-lsp",
-          version: "1.2.0",
+          version: pkg.version,
         },
       };
       break;
+    }
     case "shutdown":
       shutdownRequested = true;
       result = null;
@@ -136,6 +163,14 @@ function handleRequest(msg: JsonRpcRequest): void {
       const uri = p.textDocument?.uri as string;
       const text = documents.get(uri) ?? "";
       result = getFormattingEdits(text);
+      break;
+    }
+    case "textDocument/codeAction": {
+      const uri = p.textDocument?.uri as string;
+      const range = p.range as LspRange;
+      const diagnostics = (p.context?.diagnostics ?? []) as LspDiagnostic[];
+      const text = documents.get(uri) ?? "";
+      result = getCodeActions(uri, text, range, diagnostics, { manifestPath: configuredManifestPath });
       break;
     }
     default:

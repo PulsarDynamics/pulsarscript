@@ -1,6 +1,6 @@
 # PulsarScript Standard Library (80 Core Built-ins + `pulsar:decorators`)
 
-Generated directly from `vm/hostapi.json` and `stdlib/decorators.ts` for PulsarScript v1.3.0.
+Generated directly from `vm/hostapi.json` and `stdlib/decorators.ts` for PulsarScript v1.4.0.
 
 ## Types & Coercion
 

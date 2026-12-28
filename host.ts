@@ -45,7 +45,15 @@ export function runSource(source: string, options?: InterpreterOptions): RunResu
     return { success: true, interpreter };
   } catch (err: any) {
     if (err instanceof ParseError || err instanceof SemanticError) {
-      return { success: false, error: reporter.formatError(err.token, err.message, err instanceof ParseError ? "Parse" : "Semantic") };
+      const errorType = err instanceof ParseError ? "Parse" : "Semantic";
+      const activeSources = err.fileSources ?? {};
+      const list = err.errors && err.errors.length > 0 ? err.errors : [err];
+      const formatted = list.map((e) => {
+        const errFile = e.token?.file;
+        const errSrc = errFile && activeSources[errFile] ? activeSources[errFile] : source;
+        return new ErrorReporter(errSrc, errFile).formatError(e.token, e.message, errorType);
+      });
+      return { success: false, error: formatted.join("\n") };
     }
     if (err instanceof RuntimeError) {
       let msg = reporter.formatError(err.token, err.message, "Runtime");

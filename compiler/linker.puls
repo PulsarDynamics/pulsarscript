@@ -1,0 +1,806 @@
+// Static build-time module linker matching Linker.ts (SPEC §5, §6).
+
+import { parseSourceWithFile } from "./parser.puls";
+import { isVirtualModule, getVirtualModuleSource } from "./stdlib_sources.puls";
+
+var LK_VISITING = {};
+var LK_LOADED = {};
+var LK_POST_ORDER = [];
+var LK_ENTRY_MOD = nil;
+var LK_NEXT_DEP_IDX = 1;
+var LK_ENTRY_ABS = "";
+var LK_ENTRY_DIR = "";
+var LK_ENTRY_SRC = nil;
+var LK_FILES = nil;
+var LK_READ_FN = nil;
+var LK_EXISTS_FN = nil;
+var LK_ERRORS = [];
+var LK_FILE_SOURCES = {};
+var LK_STAGE = "ok";
+var LK_FAILED = false;
+
+var RW_SCOPES = [];
+var RW_MOD = nil;
+
+function lkError(stage, tok, message) {
+  if (!LK_FAILED) {
+    LK_STAGE = stage;
+  }
+  LK_FAILED = true;
+  LK_ERRORS[len(LK_ERRORS)] = {
+    kind: stage,
+    token: tok,
+    file: tok != nil && objHas(tok, "file") ? tok.file : nil,
+    line: tok != nil && tok.line != nil ? tok.line : 0,
+    column: tok != nil && tok.column != nil ? tok.column : 0,
+    message: message
+  };
+}
+
+export function normalizePath(rawPath) {
+  var p = replace(rawPath, "\\", "/");
+  var isAbs = startsWith(p, "/");
+  var segs = split(p, "/");
+  var stack = [];
+  for (var i = 0; i < len(segs); i += 1) {
+    var seg = segs[i];
+    if (seg == "" || seg == ".") {
+      continue;
+    }
+    if (seg == "..") {
+      if (len(stack) > 0 && stack[len(stack) - 1] != "..") {
+        stack = arraySlice(stack, 0, len(stack) - 1);
+      } else if (!isAbs) {
+        stack[len(stack)] = "..";
+      }
+    } else {
+      stack[len(stack)] = seg;
+    }
+  }
+  var joined = arrayJoin(stack, "/");
+  if (isAbs) {
+    return "/" + joined;
+  }
+  return len(joined) == 0 ? "." : joined;
+}
+
+export function pathDirname(p) {
+  var norm = normalizePath(p);
+  var idx = lastIndexOf(norm, "/");
+  if (idx < 0) {
+    return ".";
+  }
+  if (idx == 0) {
+    return "/";
+  }
+  return substr(norm, 0, idx);
+}
+
+export function pathBasename(p) {
+  var norm = normalizePath(p);
+  var idx = lastIndexOf(norm, "/");
+  if (idx < 0) {
+    return norm;
+  }
+  return substr(norm, idx + 1, len(norm) - idx - 1);
+}
+
+export function pathJoin(baseDir, relPath) {
+  var cleanRel = replace(relPath, "\\", "/");
+  if (startsWith(cleanRel, "/")) {
+    return normalizePath(cleanRel);
+  }
+  if (baseDir == "." || baseDir == "") {
+    return normalizePath(cleanRel);
+  }
+  return normalizePath(baseDir + "/" + cleanRel);
+}
+
+function splitCleanParts(p) {
+  var norm = normalizePath(p);
+  var raw = split(norm, "/");
+  var out = [];
+  for (var i = 0; i < len(raw); i += 1) {
+    var s = raw[i];
+    if (s != "" && s != ".") {
+      out[len(out)] = s;
+    }
+  }
+  return out;
+}
+
+function pathRelative(fromDir, toPath) {
+  var fParts = splitCleanParts(fromDir);
+  var tParts = splitCleanParts(toPath);
+  var common = 0;
+  while (common < len(fParts) && common < len(tParts) && fParts[common] == tParts[common]) {
+    common += 1;
+  }
+  var rel = [];
+  for (var i = common; i < len(fParts); i += 1) {
+    rel[len(rel)] = "..";
+  }
+  for (var j = common; j < len(tParts); j += 1) {
+    rel[len(rel)] = tParts[j];
+  }
+  return len(rel) == 0 ? "." : arrayJoin(rel, "/");
+}
+
+function hostFileExists(p) {
+  if (LK_FILES != nil) {
+    return objHas(LK_FILES, p);
+  }
+  if (LK_EXISTS_FN != nil) {
+    return LK_EXISTS_FN(p);
+  }
+  return fsExists(p);
+}
+
+function hostReadFile(p) {
+  if (LK_FILES != nil) {
+    return objHas(LK_FILES, p) ? objGet(LK_FILES, p) : nil;
+  }
+  if (LK_READ_FN != nil) {
+    return LK_READ_FN(p);
+  }
+  return fsRead(p);
+}
+
+export function hasModuleStatements(statements) {
+  for (var i = 0; i < len(statements); i += 1) {
+    var k = statements[i].kind;
+    if (k == "ImportStmt" || k == "ExportStmt") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function checkNoNestedModuleStmts(stmt, insideNested) {
+  if (LK_FAILED || stmt == nil) {
+    return;
+  }
+  var k = stmt.kind;
+  if (k == "ImportStmt") {
+    if (insideNested) {
+      lkError("semantic", stmt.keyword, "'import' is only allowed at the top level.");
+    }
+    return;
+  }
+  if (k == "ExportStmt") {
+    if (insideNested) {
+      lkError("semantic", stmt.keyword, "'export' is only allowed at the top level.");
+      return;
+    }
+    if (stmt.declaration != nil) {
+      checkNoNestedModuleStmts(stmt.declaration, false);
+    }
+    return;
+  }
+  if (k == "BlockStmt") {
+    for (var i = 0; i < len(stmt.statements); i += 1) {
+      checkNoNestedModuleStmts(stmt.statements[i], true);
+    }
+  } else if (k == "IfStmt") {
+    checkNoNestedModuleStmts(stmt.thenBranch, true);
+    if (stmt.elseBranch != nil) {
+      checkNoNestedModuleStmts(stmt.elseBranch, true);
+    }
+  } else if (k == "WhileStmt") {
+    checkNoNestedModuleStmts(stmt.body, true);
+  } else if (k == "ForStmt") {
+    if (stmt.initializer != nil) {
+      checkNoNestedModuleStmts(stmt.initializer, true);
+    }
+    checkNoNestedModuleStmts(stmt.body, true);
+  } else if (k == "ForOfStmt") {
+    checkNoNestedModuleStmts(stmt.body, true);
+  } else if (k == "FunctionStmt") {
+    for (var j = 0; j < len(stmt.body); j += 1) {
+      checkNoNestedModuleStmts(stmt.body[j], true);
+    }
+  } else if (k == "TryCatchStmt") {
+    for (var ti = 0; ti < len(stmt.tryBlock); ti += 1) {
+      checkNoNestedModuleStmts(stmt.tryBlock[ti], true);
+    }
+    for (var ci = 0; ci < len(stmt.catchBlock); ci += 1) {
+      checkNoNestedModuleStmts(stmt.catchBlock[ci], true);
+    }
+  }
+}
+
+function resolveImportPath(importerAbs, specTok) {
+  var raw = specTok.literal != nil ? string(specTok.literal) : "";
+  if (raw == "") {
+    lkError("semantic", specTok, "Import path cannot be empty.");
+    return nil;
+  }
+  if (isVirtualModule(raw)) {
+    return raw;
+  }
+  var base = pathJoin(pathDirname(importerAbs), raw);
+  if (hostFileExists(base)) {
+    return base;
+  }
+  if (!endsWith(base, ".puls") && hostFileExists(base + ".puls")) {
+    return base + ".puls";
+  }
+  lkError("semantic", specTok, "Cannot find imported module '" + raw + "'.");
+  return nil;
+}
+
+function loadMod(absPath, viaToken) {
+  if (LK_FAILED) {
+    return nil;
+  }
+  if (objHas(LK_LOADED, absPath)) {
+    return objGet(LK_LOADED, absPath);
+  }
+
+  var virtual = isVirtualModule(absPath);
+  var src = nil;
+  if (virtual) {
+    src = getVirtualModuleSource(absPath);
+  } else if (absPath == LK_ENTRY_ABS && LK_ENTRY_SRC != nil) {
+    src = LK_ENTRY_SRC;
+  } else {
+    src = hostReadFile(absPath);
+    if (src == nil) {
+      var errTok = viaToken != nil ? viaToken : { line: 1, column: 1, lexeme: absPath };
+      lkError("semantic", errTok, "Cannot read module '" + absPath + "'.");
+      return nil;
+    }
+  }
+
+  var isEntry = absPath == LK_ENTRY_ABS;
+  var displayName = virtual ? absPath : isEntry ? pathBasename(LK_ENTRY_ABS) : pathRelative(LK_ENTRY_DIR, absPath);
+  LK_FILE_SOURCES[displayName] = src;
+
+  var parsed = parseSourceWithFile(src, displayName);
+  if (!parsed.ok) {
+    LK_STAGE = "parse";
+    LK_FAILED = true;
+    LK_ERRORS = parsed.errors;
+    return nil;
+  }
+
+  var statements = parsed.statements;
+  LK_VISITING[absPath] = true;
+  var deps = [];
+  for (var i = 0; i < len(statements); i += 1) {
+    var st = statements[i];
+    checkNoNestedModuleStmts(st, false);
+    if (LK_FAILED) {
+      return nil;
+    }
+    if (st.kind == "ImportStmt") {
+      var depAbs = resolveImportPath(absPath, st.source);
+      if (LK_FAILED) {
+        return nil;
+      }
+      if (objHas(LK_VISITING, depAbs)) {
+        lkError("semantic", st.keyword, "Cyclic import involving '" + string(st.source.literal) + "'.");
+        return nil;
+      }
+      var target = loadMod(depAbs, st.source);
+      if (LK_FAILED) {
+        return nil;
+      }
+      deps[len(deps)] = { stmt: st, target: target };
+    }
+  }
+  LK_VISITING = objDelete(LK_VISITING, absPath);
+
+  var sourceIndex = 0;
+  if (!isEntry) {
+    sourceIndex = LK_NEXT_DEP_IDX;
+    LK_NEXT_DEP_IDX += 1;
+  }
+
+  var topBindings = {};
+  var exportsMap = {};
+
+  // 1. Collect imported bindings.
+  for (var di = 0; di < len(deps); di += 1) {
+    var depStmt = deps[di].stmt;
+    var depTarget = deps[di].target;
+    for (var si = 0; si < len(depStmt.specifiers); si += 1) {
+      var spec = depStmt.specifiers[si];
+      if (!objHas(depTarget.exports, spec.imported.lexeme)) {
+        lkError(
+          "semantic",
+          spec.imported,
+          "Module '" + string(depStmt.source.literal) + "' does not export '" + spec.imported.lexeme + "'."
+        );
+        return nil;
+      }
+      var exp = objGet(depTarget.exports, spec.imported.lexeme);
+      if (objHas(topBindings, spec.local.lexeme)) {
+        lkError("semantic", spec.local, "Identifier '" + spec.local.lexeme + "' has already been declared.");
+        return nil;
+      }
+      topBindings[spec.local.lexeme] = { canonicalName: exp.canonicalName, isImportConst: true, token: spec.local };
+    }
+  }
+
+  // 2. Collect own top-level declarations.
+  for (var ri = 0; ri < len(statements); ri += 1) {
+    var rawStmt = statements[ri];
+    var isExported = rawStmt.kind == "ExportStmt" && rawStmt.declaration != nil;
+    var decl = isExported ? rawStmt.declaration : rawStmt;
+    if (decl.kind == "VarStmt") {
+      var vName = decl.name.lexeme;
+      if (objHas(topBindings, vName)) {
+        lkError("semantic", decl.name, "Identifier '" + vName + "' has already been declared.");
+        return nil;
+      }
+      var vCanon = sourceIndex == 0 ? vName : "__m" + string(sourceIndex) + "$" + vName;
+      topBindings[vName] = { canonicalName: vCanon, isImportConst: decl.isConst, token: decl.name };
+      if (isExported) {
+        if (objHas(exportsMap, vName)) {
+          lkError("semantic", decl.name, "Duplicate export '" + vName + "'.");
+          return nil;
+        }
+        exportsMap[vName] = { canonicalName: vCanon, isConst: decl.isConst };
+      }
+    } else if (decl.kind == "FunctionStmt") {
+      var fName = decl.name.lexeme;
+      if (objHas(topBindings, fName)) {
+        lkError("semantic", decl.name, "Identifier '" + fName + "' has already been declared.");
+        return nil;
+      }
+      var fCanon = sourceIndex == 0 ? fName : "__m" + string(sourceIndex) + "$" + fName;
+      var isDecorated = len(decl.decorators) > 0;
+      topBindings[fName] = { canonicalName: fCanon, isImportConst: isDecorated, token: decl.name };
+      if (isExported) {
+        if (objHas(exportsMap, fName)) {
+          lkError("semantic", decl.name, "Duplicate export '" + fName + "'.");
+          return nil;
+        }
+        exportsMap[fName] = { canonicalName: fCanon, isConst: isDecorated };
+      }
+    }
+  }
+
+  // 3. Collect explicit `export { a, b as c };` statements.
+  for (var ei = 0; ei < len(statements); ei += 1) {
+    var eStmt = statements[ei];
+    if (eStmt.kind == "ExportStmt" && eStmt.specifiers != nil) {
+      for (var xi = 0; xi < len(eStmt.specifiers); xi += 1) {
+        var eSpec = eStmt.specifiers[xi];
+        if (!objHas(topBindings, eSpec.local.lexeme)) {
+          lkError("semantic", eSpec.local, "Undefined exported symbol '" + eSpec.local.lexeme + "'.");
+          return nil;
+        }
+        var binding = objGet(topBindings, eSpec.local.lexeme);
+        var expName = eSpec.exported.lexeme;
+        if (objHas(exportsMap, expName)) {
+          lkError("semantic", eSpec.exported, "Duplicate export '" + expName + "'.");
+          return nil;
+        }
+        exportsMap[expName] = { canonicalName: binding.canonicalName, isConst: binding.isImportConst };
+      }
+    }
+  }
+
+  var mod = {
+    absPath: absPath,
+    displayName: displayName,
+    sourceIndex: sourceIndex,
+    statements: statements,
+    topBindings: topBindings,
+    exports: exportsMap
+  };
+
+  LK_LOADED[absPath] = mod;
+  if (isEntry) {
+    LK_ENTRY_MOD = mod;
+  } else {
+    LK_POST_ORDER[len(LK_POST_ORDER)] = mod;
+  }
+  return mod;
+}
+
+function rewriteTokenName(tok, newName) {
+  if (newName == tok.lexeme) {
+    return tok;
+  }
+  var orig = objHas(tok, "originalLexeme") && tok.originalLexeme != nil ? tok.originalLexeme : tok.lexeme;
+  return objMerge(tok, { lexeme: newName, originalLexeme: orig });
+}
+
+function rootTargetVariable(expr) {
+  var cur = expr;
+  while (cur != nil && cur.kind == "IndexExpr") {
+    cur = cur.object;
+  }
+  return cur != nil && cur.kind == "Variable" ? cur : nil;
+}
+
+function rwIsShadowed(name) {
+  for (var i = len(RW_SCOPES) - 1; i >= 0; i -= 1) {
+    if (objHas(RW_SCOPES[i], name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function rwResolveBinding(name) {
+  if (rwIsShadowed(name)) {
+    return nil;
+  }
+  return objHas(RW_MOD.topBindings, name) ? objGet(RW_MOD.topBindings, name) : nil;
+}
+
+function rwPushScope(scopeMap) {
+  RW_SCOPES[len(RW_SCOPES)] = scopeMap;
+}
+
+function rwPopScope() {
+  RW_SCOPES = arraySlice(RW_SCOPES, 0, len(RW_SCOPES) - 1);
+}
+
+function rwAddLocal(name) {
+  var topIdx = len(RW_SCOPES) - 1;
+  var sc = RW_SCOPES[topIdx];
+  sc[name] = true;
+  RW_SCOPES[topIdx] = sc;
+}
+
+function rewriteExpr(expr) {
+  if (LK_FAILED || expr == nil) {
+    return expr;
+  }
+  var k = expr.kind;
+  if (k == "Variable") {
+    var vb = rwResolveBinding(expr.name.lexeme);
+    if (vb != nil) {
+      expr.name = rewriteTokenName(expr.name, vb.canonicalName);
+    }
+    return expr;
+  }
+  if (k == "Assign") {
+    expr.value = rewriteExpr(expr.value);
+    if (LK_FAILED) {
+      return expr;
+    }
+    var ab = rwResolveBinding(expr.name.lexeme);
+    if (ab != nil) {
+      if (ab.isImportConst) {
+        lkError("semantic", expr.name, "Cannot assign to constant '" + expr.name.lexeme + "'.");
+        return expr;
+      }
+      expr.name = rewriteTokenName(expr.name, ab.canonicalName);
+    }
+    return expr;
+  }
+  if (k == "SetIndex") {
+    var rootVar = rootTargetVariable(expr.target);
+    if (rootVar != nil) {
+      var sb = rwResolveBinding(rootVar.name.lexeme);
+      if (sb != nil && sb.isImportConst) {
+        lkError("semantic", rootVar.name, "Cannot assign to constant '" + rootVar.name.lexeme + "'.");
+        return expr;
+      }
+    }
+    expr.target = rewriteExpr(expr.target);
+    expr.value = rewriteExpr(expr.value);
+    return expr;
+  }
+  if (k == "Binary") {
+    expr.left = rewriteExpr(expr.left);
+    expr.right = rewriteExpr(expr.right);
+    return expr;
+  }
+  if (k == "Unary") {
+    expr.right = rewriteExpr(expr.right);
+    return expr;
+  }
+  if (k == "Grouping") {
+    expr.expression = rewriteExpr(expr.expression);
+    return expr;
+  }
+  if (k == "TernaryExpr") {
+    expr.condition = rewriteExpr(expr.condition);
+    expr.thenBranch = rewriteExpr(expr.thenBranch);
+    expr.elseBranch = rewriteExpr(expr.elseBranch);
+    return expr;
+  }
+  if (k == "Call") {
+    expr.callee = rewriteExpr(expr.callee);
+    var args = expr.arguments;
+    for (var ai = 0; ai < len(args); ai += 1) {
+      args[ai] = rewriteExpr(args[ai]);
+    }
+    expr.arguments = args;
+    return expr;
+  }
+  if (k == "IndexExpr") {
+    expr.object = rewriteExpr(expr.object);
+    expr.index = rewriteExpr(expr.index);
+    return expr;
+  }
+  if (k == "ArrayExpr") {
+    var els = expr.elements;
+    for (var ei = 0; ei < len(els); ei += 1) {
+      els[ei] = rewriteExpr(els[ei]);
+    }
+    expr.elements = els;
+    return expr;
+  }
+  if (k == "ObjectExpr") {
+    var props = expr.properties;
+    for (var pi = 0; pi < len(props); pi += 1) {
+      var prop = props[pi];
+      prop.value = rewriteExpr(prop.value);
+      props[pi] = prop;
+    }
+    expr.properties = props;
+    return expr;
+  }
+  if (k == "TemplateLiteralExpr") {
+    var parts = expr.parts;
+    for (var ti = 0; ti < len(parts); ti += 1) {
+      parts[ti] = rewriteExpr(parts[ti]);
+    }
+    expr.parts = parts;
+    return expr;
+  }
+  if (k == "FunctionExpr") {
+    expr.sourceIndex = RW_MOD.sourceIndex;
+    var fnScope = {};
+    if (expr.name != nil) {
+      fnScope[expr.name.lexeme] = true;
+    }
+    for (var fi = 0; fi < len(expr.params); fi += 1) {
+      fnScope[expr.params[fi].lexeme] = true;
+    }
+    if (expr.restParam != nil) {
+      fnScope[expr.restParam.lexeme] = true;
+    }
+    rwPushScope(fnScope);
+    var body = expr.body;
+    for (var bi = 0; bi < len(body); bi += 1) {
+      body[bi] = rewriteStmt(body[bi], false);
+    }
+    expr.body = body;
+    rwPopScope();
+    return expr;
+  }
+  return expr;
+}
+
+function rewriteStmt(stmt, isTopLevel) {
+  if (LK_FAILED || stmt == nil) {
+    return stmt;
+  }
+  stmt.sourceIndex = RW_MOD.sourceIndex;
+  stmt.file = RW_MOD.displayName;
+  var k = stmt.kind;
+  if (k == "ExpressionStmt" || k == "PrintStmt") {
+    stmt.expression = rewriteExpr(stmt.expression);
+    return stmt;
+  }
+  if (k == "ReturnStmt") {
+    if (stmt.value != nil) {
+      stmt.value = rewriteExpr(stmt.value);
+    }
+    return stmt;
+  }
+  if (k == "VarStmt") {
+    if (stmt.initializer != nil) {
+      stmt.initializer = rewriteExpr(stmt.initializer);
+    }
+    if (isTopLevel) {
+      if (objHas(RW_MOD.topBindings, stmt.name.lexeme)) {
+        var vb = objGet(RW_MOD.topBindings, stmt.name.lexeme);
+        stmt.name = rewriteTokenName(stmt.name, vb.canonicalName);
+      }
+    } else {
+      rwAddLocal(stmt.name.lexeme);
+    }
+    return stmt;
+  }
+  if (k == "FunctionStmt") {
+    if (stmt.originalName == nil) {
+      stmt.originalName = stmt.name.lexeme;
+    }
+    var decs = stmt.decorators;
+    for (var di = 0; di < len(decs); di += 1) {
+      var dec = decs[di];
+      dec.expression = rewriteExpr(dec.expression);
+      decs[di] = dec;
+    }
+    stmt.decorators = decs;
+    if (isTopLevel) {
+      if (objHas(RW_MOD.topBindings, stmt.name.lexeme)) {
+        var fb = objGet(RW_MOD.topBindings, stmt.name.lexeme);
+        stmt.name = rewriteTokenName(stmt.name, fb.canonicalName);
+      }
+    } else {
+      rwAddLocal(stmt.name.lexeme);
+    }
+    var fnScope = {};
+    for (var pi = 0; pi < len(stmt.params); pi += 1) {
+      fnScope[stmt.params[pi].lexeme] = true;
+    }
+    if (stmt.restParam != nil) {
+      fnScope[stmt.restParam.lexeme] = true;
+    }
+    rwPushScope(fnScope);
+    var body = stmt.body;
+    for (var bi = 0; bi < len(body); bi += 1) {
+      body[bi] = rewriteStmt(body[bi], false);
+    }
+    stmt.body = body;
+    rwPopScope();
+    return stmt;
+  }
+  if (k == "BlockStmt") {
+    rwPushScope({});
+    var stmts = stmt.statements;
+    for (var si = 0; si < len(stmts); si += 1) {
+      stmts[si] = rewriteStmt(stmts[si], false);
+    }
+    stmt.statements = stmts;
+    rwPopScope();
+    return stmt;
+  }
+  if (k == "IfStmt") {
+    stmt.condition = rewriteExpr(stmt.condition);
+    stmt.thenBranch = rewriteStmt(stmt.thenBranch, false);
+    if (stmt.elseBranch != nil) {
+      stmt.elseBranch = rewriteStmt(stmt.elseBranch, false);
+    }
+    return stmt;
+  }
+  if (k == "WhileStmt") {
+    stmt.condition = rewriteExpr(stmt.condition);
+    stmt.body = rewriteStmt(stmt.body, false);
+    return stmt;
+  }
+  if (k == "ForStmt") {
+    rwPushScope({});
+    if (stmt.initializer != nil) {
+      stmt.initializer = rewriteStmt(stmt.initializer, false);
+    }
+    if (stmt.condition != nil) {
+      stmt.condition = rewriteExpr(stmt.condition);
+    }
+    if (stmt.increment != nil) {
+      stmt.increment = rewriteExpr(stmt.increment);
+    }
+    stmt.body = rewriteStmt(stmt.body, false);
+    rwPopScope();
+    return stmt;
+  }
+  if (k == "ForOfStmt") {
+    stmt.iterable = rewriteExpr(stmt.iterable);
+    var ofScope = {};
+    ofScope[stmt.name.lexeme] = true;
+    rwPushScope(ofScope);
+    stmt.body = rewriteStmt(stmt.body, false);
+    rwPopScope();
+    return stmt;
+  }
+  if (k == "TryCatchStmt") {
+    rwPushScope({});
+    var tryStmts = stmt.tryBlock;
+    for (var ti = 0; ti < len(tryStmts); ti += 1) {
+      tryStmts[ti] = rewriteStmt(tryStmts[ti], false);
+    }
+    stmt.tryBlock = tryStmts;
+    rwPopScope();
+    var catchScope = {};
+    if (stmt.catchParam != nil) {
+      catchScope[stmt.catchParam] = true;
+    }
+    rwPushScope(catchScope);
+    var catchStmts = stmt.catchBlock;
+    for (var ci = 0; ci < len(catchStmts); ci += 1) {
+      catchStmts[ci] = rewriteStmt(catchStmts[ci], false);
+    }
+    stmt.catchBlock = catchStmts;
+    rwPopScope();
+    return stmt;
+  }
+  return stmt;
+}
+
+function rewriteModuleStatements(mod) {
+  RW_SCOPES = [];
+  RW_MOD = mod;
+  var out = [];
+  var stmts = mod.statements;
+  for (var i = 0; i < len(stmts); i += 1) {
+    if (LK_FAILED) {
+      return [];
+    }
+    var raw = stmts[i];
+    if (raw.kind == "ImportStmt") {
+      continue;
+    }
+    if (raw.kind == "ExportStmt") {
+      if (raw.declaration == nil) {
+        continue;
+      }
+      out[len(out)] = rewriteStmt(raw.declaration, true);
+      continue;
+    }
+    out[len(out)] = rewriteStmt(raw, true);
+  }
+  RW_SCOPES = [];
+  RW_MOD = nil;
+  return out;
+}
+
+export function linkModule(entryPath, opts) {
+  LK_VISITING = {};
+  LK_LOADED = {};
+  LK_POST_ORDER = [];
+  LK_ENTRY_MOD = nil;
+  LK_NEXT_DEP_IDX = 1;
+  LK_ENTRY_ABS = normalizePath(entryPath);
+  LK_ENTRY_DIR = pathDirname(LK_ENTRY_ABS);
+  LK_ENTRY_SRC = opts != nil && objHas(opts, "entrySource") ? opts.entrySource : nil;
+  LK_FILES = opts != nil && objHas(opts, "files") ? opts.files : nil;
+  LK_READ_FN = opts != nil && objHas(opts, "readFile") ? opts.readFile : nil;
+  LK_EXISTS_FN = opts != nil && objHas(opts, "fileExists") ? opts.fileExists : nil;
+  LK_ERRORS = [];
+  LK_FILE_SOURCES = {};
+  LK_STAGE = "ok";
+  LK_FAILED = false;
+
+  loadMod(LK_ENTRY_ABS, nil);
+
+  var allStatements = [];
+  var sources = [];
+  if (!LK_FAILED && LK_ENTRY_MOD != nil) {
+    sources[0] = LK_ENTRY_MOD.displayName;
+    for (var di = 0; di < len(LK_POST_ORDER); di += 1) {
+      var dep = LK_POST_ORDER[di];
+      sources[dep.sourceIndex] = dep.displayName;
+      var depRewritten = rewriteModuleStatements(dep);
+      if (LK_FAILED) {
+        break;
+      }
+      for (var sj = 0; sj < len(depRewritten); sj += 1) {
+        allStatements[len(allStatements)] = depRewritten[sj];
+      }
+    }
+    if (!LK_FAILED) {
+      var entryRewritten = rewriteModuleStatements(LK_ENTRY_MOD);
+      if (!LK_FAILED) {
+        for (var ek = 0; ek < len(entryRewritten); ek += 1) {
+          allStatements[len(allStatements)] = entryRewritten[ek];
+        }
+      }
+    }
+  }
+
+  var outErrors = LK_ERRORS;
+  var outFileSources = LK_FILE_SOURCES;
+  var outStage = LK_FAILED ? LK_STAGE : "ok";
+  var outOk = !LK_FAILED;
+
+  LK_VISITING = {};
+  LK_LOADED = {};
+  LK_POST_ORDER = [];
+  LK_ENTRY_MOD = nil;
+  LK_ENTRY_SRC = nil;
+  LK_FILES = nil;
+  LK_READ_FN = nil;
+  LK_EXISTS_FN = nil;
+  LK_ERRORS = [];
+  LK_FILE_SOURCES = {};
+
+  return {
+    ok: outOk,
+    stage: outStage,
+    statements: outOk ? allStatements : [],
+    sources: outOk ? sources : [],
+    fileSources: outFileSources,
+    errors: outErrors
+  };
+}

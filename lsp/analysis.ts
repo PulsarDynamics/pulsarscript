@@ -38,6 +38,7 @@ import { linkModule } from "../Linker";
 import { isVirtualModule, PULSAR_DECORATORS_EXPORTS, PULSAR_DECORATORS_SPECIFIER } from "../stdlib/decorators";
 import { formatPulsarScript } from "../tools/formatter";
 import { lintPulsarScript } from "../tools/linter";
+import { findManifestForFile } from "../tools/manifest-validator";
 
 export interface LspPosition {
   line: number; // 0-based
@@ -97,6 +98,16 @@ export interface LspDocumentSymbol {
 export interface LspTextEdit {
   range: LspRange;
   newText: string;
+}
+
+export interface LspCodeAction {
+  title: string;
+  kind: "quickfix";
+  diagnostics?: LspDiagnostic[];
+  isPreferred?: boolean;
+  edit?: {
+    changes: Record<string, LspTextEdit[]>;
+  };
 }
 
 interface DeclaredSymbol {
@@ -559,8 +570,13 @@ function resolveImportFile(currentUri: string, specPath: string): string | undef
 }
 
 /** Collect parser, semantic analyzer, and linter diagnostics for an open document. */
-export function getDiagnostics(uri: string, text: string): LspDiagnostic[] {
+export function getDiagnostics(
+  uri: string,
+  text: string,
+  opts?: { manifestPath?: string },
+): LspDiagnostic[] {
   const filePath = uriToPath(uri);
+  const manifestPath = opts?.manifestPath && opts.manifestPath.trim() ? opts.manifestPath.trim() : undefined;
   const diags: LspDiagnostic[] = [];
   const seenKeys = new Set<string>();
 
@@ -607,13 +623,16 @@ export function getDiagnostics(uri: string, text: string): LspDiagnostic[] {
         analyzer.analyze(toAnalyze);
       } catch (err: unknown) {
         if (err instanceof SemanticError) {
-          pushDiag({
-            range: makeRange1Based(err.token?.line ?? 1, err.token?.column ?? 1, err.token?.endColumn),
-            severity: 1,
-            code: "semantic-error",
-            source: "pulsarscript",
-            message: err.message,
-          });
+          const list = err.errors && err.errors.length > 0 ? err.errors : [err];
+          for (const e of list) {
+            pushDiag({
+              range: makeRange1Based(e.token?.line ?? 1, e.token?.column ?? 1, e.token?.endColumn),
+              severity: 1,
+              code: "semantic-error",
+              source: "pulsarscript",
+              message: e.message,
+            });
+          }
         }
       }
       for (const w of analyzer.warnings) {
@@ -627,7 +646,7 @@ export function getDiagnostics(uri: string, text: string): LspDiagnostic[] {
       }
     }
 
-    const lintDiags = lintPulsarScript(text, { filePath });
+    const lintDiags = lintPulsarScript(text, { filePath, manifestPath });
     for (const ld of lintDiags) {
       // Avoid duplicating identical semantic errors already added above.
       if (ld.rule === "syntax-error") continue;
@@ -650,11 +669,79 @@ export function getDiagnostics(uri: string, text: string): LspDiagnostic[] {
   return diags;
 }
 
-/** Return typed completions from vm/hostapi.json, keywords, and in-scope declarations. */
+/** Return typed completions from vm/hostapi.json, keywords, decorators, and in-scope declarations. */
 export function getCompletions(uri: string, text: string, position: LspPosition): LspCompletionItem[] {
   const analysis = parseProgramBestEffort(text);
+  const currentLine = text.split(/\r?\n/)[position.line] ?? "";
+  const linePrefix = currentLine.slice(0, position.character);
   const items: LspCompletionItem[] = [];
   const seen = new Set<string>();
+
+  if (/\bfrom\s*"[^"]*$/.test(linePrefix)) {
+    return [
+      {
+        label: PULSAR_DECORATORS_SPECIFIER,
+        kind: 9, // Module
+        detail: "PulsarScript standard decorator library",
+        documentation: {
+          kind: "markdown",
+          value: `Standard module \`"${PULSAR_DECORATORS_SPECIFIER}"\` exporting ${PULSAR_DECORATORS_EXPORTS.length} composable decorators and helpers.`,
+        },
+        insertText: PULSAR_DECORATORS_SPECIFIER,
+      },
+    ];
+  }
+
+  if (/^\s*import\s*\{[^}]*$/.test(linePrefix) || /\bfrom\s*"pulsar:decorators"/.test(currentLine)) {
+    for (const exp of PULSAR_DECORATORS_EXPORTS) {
+      items.push({
+        label: exp.name,
+        kind: exp.kind === "function" ? 3 : 21,
+        detail: `${exp.signature} [${PULSAR_DECORATORS_SPECIFIER}]`,
+        documentation: {
+          kind: "markdown",
+          value: `\`\`\`pulsarscript\n${exp.signature}\n\`\`\`\n\n${exp.doc}`,
+        },
+        insertText: exp.name,
+      });
+    }
+    return items;
+  }
+
+  const isDecoratorContext = /@[A-Za-z0-9_]*$/.test(linePrefix);
+  if (isDecoratorContext) {
+    for (const [decName, docInfo] of Object.entries(BUILTIN_DECORATOR_DOCS)) {
+      seen.add(decName);
+      items.push({
+        label: decName,
+        kind: 3,
+        detail: docInfo.sig,
+        documentation: { kind: "markdown", value: `\`\`\`pulsarscript\n${docInfo.sig}\n\`\`\`\n\n${docInfo.doc}` },
+        insertText: decName,
+      });
+    }
+    for (const exp of PULSAR_DECORATORS_EXPORTS) {
+      if (seen.has(exp.name)) continue;
+      seen.add(exp.name);
+      items.push({
+        label: exp.name,
+        kind: exp.kind === "function" ? 3 : 21,
+        detail: `${exp.signature} [${PULSAR_DECORATORS_SPECIFIER}]`,
+        documentation: {
+          kind: "markdown",
+          value: `\`\`\`pulsarscript\n${exp.signature}\n\`\`\`\n\n${exp.doc}`,
+        },
+        insertText: exp.name,
+      });
+    }
+    for (const sym of visibleSymbolsAtLine(analysis.symbols, position.line + 1)) {
+      if (seen.has(sym.name)) continue;
+      seen.add(sym.name);
+      const kind = sym.kind === "function" ? 3 : sym.kind === "const" ? 21 : 6;
+      items.push({ label: sym.name, kind, detail: sym.kind });
+    }
+    return items;
+  }
 
   for (const sym of visibleSymbolsAtLine(analysis.symbols, position.line + 1)) {
     if (seen.has(sym.name)) continue;
@@ -971,4 +1058,116 @@ export function getFormattingEdits(text: string): LspTextEdit[] {
   } catch {
     return [];
   }
+}
+
+function rangesOverlap(a: LspRange, b: LspRange): boolean {
+  if (a.end.line < b.start.line || b.end.line < a.start.line) return false;
+  if (a.end.line === b.start.line && a.end.character < b.start.character) return false;
+  if (b.end.line === a.start.line && b.end.character < a.start.character) return false;
+  return true;
+}
+
+function resolveTargetManifestPath(filePath: string | undefined, explicitManifestPath?: string): string | null {
+  const trimmed = explicitManifestPath?.trim();
+  if (trimmed && existsSync(trimmed)) {
+    return resolve(trimmed);
+  }
+  if (filePath) {
+    const found = findManifestForFile(filePath);
+    if (found) return found.path;
+  }
+  return null;
+}
+
+/** Return Quick Fix code actions for missing AppManifest capability scopes and unused bindings. */
+export function getCodeActions(
+  uri: string,
+  _text: string,
+  range: LspRange,
+  diagnostics: LspDiagnostic[],
+  opts?: { manifestPath?: string },
+): LspCodeAction[] {
+  const filePath = uriToPath(uri);
+  const actions: LspCodeAction[] = [];
+
+  for (const diag of diagnostics) {
+    if (!diag?.range || !rangesOverlap(diag.range, range)) continue;
+
+    const capMatch = /'([^']+)' requires capability '([^']+)'/.exec(diag.message);
+    if (diag.code === "missing-capability" || capMatch) {
+      const cap = capMatch?.[2];
+      const manifestPath = cap ? resolveTargetManifestPath(filePath, opts?.manifestPath) : null;
+      if (cap && manifestPath) {
+        try {
+          const raw = readFileSync(manifestPath, "utf8");
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          const permissions =
+            parsed.permissions && typeof parsed.permissions === "object"
+              ? (parsed.permissions as Record<string, unknown>)
+              : {};
+          const existingScopes = Array.isArray(permissions.scopes)
+            ? permissions.scopes.filter((s): s is string => typeof s === "string")
+            : [];
+          if (!existingScopes.includes(cap)) {
+            const updated = {
+              ...parsed,
+              permissions: {
+                ...permissions,
+                scopes: [...existingScopes, cap],
+              },
+            };
+            const lines = raw.split(/\r?\n/);
+            const lastLine = Math.max(0, lines.length - 1);
+            const lastChar = lines[lastLine]?.length ?? 0;
+            actions.push({
+              title: `Add '${cap}' capability to AppManifest.json`,
+              kind: "quickfix",
+              diagnostics: [diag],
+              isPreferred: true,
+              edit: {
+                changes: {
+                  [pathToUri(manifestPath)]: [
+                    {
+                      range: {
+                        start: { line: 0, character: 0 },
+                        end: { line: lastLine, character: lastChar },
+                      },
+                      newText: `${JSON.stringify(updated, null, 2)}\n`,
+                    },
+                  ],
+                },
+              },
+            });
+          }
+        } catch {
+          // Ignore malformed AppManifest.json
+        }
+      }
+    }
+
+    const unusedMatch = /'([A-Za-z][A-Za-z0-9_]*)' is declared but never used/.exec(diag.message);
+    if ((diag.code === "no-unused-vars" || unusedMatch) && unusedMatch) {
+      const varName = unusedMatch[1];
+      actions.push({
+        title: `Prefix '${varName}' with '_' to ignore`,
+        kind: "quickfix",
+        diagnostics: [diag],
+        edit: {
+          changes: {
+            [uri]: [
+              {
+                range: {
+                  start: diag.range.start,
+                  end: diag.range.start,
+                },
+                newText: "_",
+              },
+            ],
+          },
+        },
+      });
+    }
+  }
+
+  return actions;
 }

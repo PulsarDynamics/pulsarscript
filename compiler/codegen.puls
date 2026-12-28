@@ -1,0 +1,1572 @@
+// Bytecode v4 compiler matching BytecodeCompiler.ts and Bytecode.ts (SPEC §10).
+
+import { TT } from "./tokens.puls";
+import { classifyBuiltinDecorator } from "./ast.puls";
+import { lookupHostFunction, arityError } from "./hostapi.puls";
+import { sourceHash } from "./sha256.puls";
+
+export const BYTECODE_FORMAT = "pulsarscript-bytecode";
+export const BYTECODE_VERSION = 4;
+export const COMPILER_VERSION = "1.4.0";
+
+export const OP = {
+  CONST: 0,
+  ADD: 1,
+  SUB: 2,
+  MUL: 3,
+  DIV: 4,
+  NEG: 5,
+  EQUAL: 6,
+  NOT_EQUAL: 7,
+  GREATER: 8,
+  GREATER_EQUAL: 9,
+  LESS: 10,
+  LESS_EQUAL: 11,
+  POP: 12,
+  PRINT: 13,
+  DEFINE_GLOBAL: 14,
+  GET_GLOBAL: 15,
+  SET_GLOBAL: 16,
+  GET_LOCAL: 17,
+  SET_LOCAL: 18,
+  JUMP: 19,
+  JUMP_IF_FALSE: 20,
+  CALL: 21,
+  RETURN: 22,
+  HOST_CALL: 23,
+  HALT: 24,
+  ENTER_BLOCK: 25,
+  EXIT_BLOCK: 26,
+  EMIT_EVENT: 27,
+  POLL_EVENT: 28,
+  YIELD: 29,
+  SLEEP: 30,
+  NOT: 31,
+  AND: 32,
+  OR: 33,
+  TRY_PUSH: 34,
+  TRY_POP: 35,
+  NEW_ARRAY: 36,
+  ARRAY_GET: 37,
+  ARRAY_SET: 38,
+  NEW_OBJECT: 39,
+  OBJ_GET: 40,
+  OBJ_SET: 41,
+  INDEX_GET: 42,
+  INDEX_SET: 43,
+  MOD: 44,
+  FUNC: 45,
+  CALL_VALUE: 46,
+  ITER_ITEMS: 47,
+  CLOSURE: 48,
+  GET_UPVALUE: 49,
+  SET_UPVALUE: 50,
+  CLOSE_UPVALUE: 51,
+  CALL_APPLY: 52
+};
+
+var C_CONSTANTS = [];
+var C_CONST_INDEX = {};
+var C_CODE = [];
+var C_FUNCTIONS = [];
+var C_LINE_MAP = [];
+var C_SOURCES = [];
+var C_FILE_MAP = [];
+var C_TRACK_FILES = false;
+var C_DEBUG = false;
+var C_LINE = 1;
+var C_FILE_IDX = 0;
+var C_FRAMES = [];
+var C_FN_MAP = {};
+var C_HOISTED = {};
+var C_CALL_FIXUPS = [];
+var C_GLOBAL_NAMES = {};
+var C_DECLARED_GLOBALS = {};
+var C_REGISTRY = nil;
+var C_ERRORS = [];
+var C_FAILED = false;
+
+function cgError(tok, message) {
+  C_FAILED = true;
+  C_ERRORS[len(C_ERRORS)] = {
+    kind: "semantic",
+    token: tok,
+    file: tok != nil && objHas(tok, "file") ? tok.file : nil,
+    line: tok != nil && tok.line != nil ? tok.line : C_LINE,
+    column: tok != nil && tok.column != nil ? tok.column : 0,
+    message: message
+  };
+}
+
+function cgDisplayName(tok) {
+  if (tok == nil) {
+    return "";
+  }
+  if (objHas(tok, "originalLexeme") && tok.originalLexeme != nil) {
+    return tok.originalLexeme;
+  }
+  var lex = tok.lexeme != nil ? tok.lexeme : "";
+  if (startsWith(lex, "__m")) {
+    var dollarIdx = indexOf(lex, "$");
+    if (dollarIdx > 3) {
+      var digits = substr(lex, 3, dollarIdx - 3);
+      var allDigits = len(digits) > 0;
+      for (var i = 0; i < len(digits); i += 1) {
+        var ch = substr(digits, i, 1);
+        if (ch < "0" || ch > "9") {
+          allDigits = false;
+          break;
+        }
+      }
+      if (allDigits) {
+        return substr(lex, dollarIdx + 1, len(lex) - dollarIdx - 1);
+      }
+    }
+  }
+  return lex;
+}
+
+function makeFrame() {
+  return {
+    scopeStack: [{}],
+    nextLocal: 0,
+    localNames: [],
+    loops: [],
+    openBlocks: [],
+    tryDepth: 0,
+    upvalues: []
+  };
+}
+
+function curTryDepth() {
+  return C_FRAMES[len(C_FRAMES) - 1].tryDepth;
+}
+
+function setCurTryDepth(val) {
+  var fi = len(C_FRAMES) - 1;
+  var fr = C_FRAMES[fi];
+  fr.tryDepth = val;
+  C_FRAMES[fi] = fr;
+}
+
+function curNextLocal() {
+  return C_FRAMES[len(C_FRAMES) - 1].nextLocal;
+}
+
+function pushOpenBlock(pos) {
+  var fi = len(C_FRAMES) - 1;
+  var fr = C_FRAMES[fi];
+  var ob = fr.openBlocks;
+  ob[len(ob)] = pos;
+  fr.openBlocks = ob;
+  C_FRAMES[fi] = fr;
+}
+
+function popOpenBlock() {
+  var fi = len(C_FRAMES) - 1;
+  var fr = C_FRAMES[fi];
+  var ob = fr.openBlocks;
+  fr.openBlocks = arraySlice(ob, 0, len(ob) - 1);
+  C_FRAMES[fi] = fr;
+}
+
+function beginScope() {
+  var fi = len(C_FRAMES) - 1;
+  var fr = C_FRAMES[fi];
+  var ss = fr.scopeStack;
+  ss[len(ss)] = {};
+  fr.scopeStack = ss;
+  C_FRAMES[fi] = fr;
+}
+
+function endScope(startLocal) {
+  var fi = len(C_FRAMES) - 1;
+  var fr = C_FRAMES[fi];
+  var ss = fr.scopeStack;
+  fr.scopeStack = arraySlice(ss, 0, len(ss) - 1);
+  fr.nextLocal = startLocal;
+  C_FRAMES[fi] = fr;
+}
+
+function declareLocal(name) {
+  var fi = len(C_FRAMES) - 1;
+  var fr = C_FRAMES[fi];
+  var ss = fr.scopeStack;
+  var topIdx = len(ss) - 1;
+  var topScope = ss[topIdx];
+  if (objHas(topScope, name)) {
+    cgError(nil, "Local '" + name + "' already declared");
+    return 0;
+  }
+  var slot = fr.nextLocal;
+  topScope[name] = slot;
+  ss[topIdx] = topScope;
+  fr.scopeStack = ss;
+  if (C_DEBUG) {
+    var lns = fr.localNames;
+    while (len(lns) < slot) {
+      lns[len(lns)] = "";
+    }
+    lns[slot] = name;
+    fr.localNames = lns;
+  }
+  fr.nextLocal = slot + 1;
+  C_FRAMES[fi] = fr;
+  return slot;
+}
+
+function resolveLocalInScopes(scopes, name) {
+  for (var i = len(scopes) - 1; i >= 0; i -= 1) {
+    var sc = scopes[i];
+    if (objHas(sc, name)) {
+      return objGet(sc, name);
+    }
+  }
+  return nil;
+}
+
+function resolveLocal(name) {
+  return resolveLocalInScopes(C_FRAMES[len(C_FRAMES) - 1].scopeStack, name);
+}
+
+function addUpvalue(frameIdx, isLocal, idx) {
+  var fr = C_FRAMES[frameIdx];
+  var uvs = fr.upvalues;
+  for (var i = 0; i < len(uvs); i += 1) {
+    if (uvs[i].isLocal == isLocal && uvs[i].index == idx) {
+      return i;
+    }
+  }
+  uvs[len(uvs)] = { isLocal: isLocal, index: idx };
+  fr.upvalues = uvs;
+  C_FRAMES[frameIdx] = fr;
+  return len(uvs) - 1;
+}
+
+function resolveUpvalue(frameIdx, name) {
+  if (frameIdx <= 0) {
+    return nil;
+  }
+  var parent = C_FRAMES[frameIdx - 1];
+  var localSlot = resolveLocalInScopes(parent.scopeStack, name);
+  if (localSlot != nil) {
+    return addUpvalue(frameIdx, true, localSlot);
+  }
+  var parentUv = resolveUpvalue(frameIdx - 1, name);
+  if (parentUv != nil) {
+    return addUpvalue(frameIdx, false, parentUv);
+  }
+  return nil;
+}
+
+function beginLoop(continueTarget) {
+  var fi = len(C_FRAMES) - 1;
+  var fr = C_FRAMES[fi];
+  var lps = fr.loops;
+  lps[len(lps)] = {
+    breaks: [],
+    continues: [],
+    continueTarget: continueTarget,
+    blockDepth: len(fr.openBlocks),
+    tryDepth: fr.tryDepth
+  };
+  fr.loops = lps;
+  C_FRAMES[fi] = fr;
+}
+
+function popLoop() {
+  var fi = len(C_FRAMES) - 1;
+  var fr = C_FRAMES[fi];
+  var lps = fr.loops;
+  var ctx = lps[len(lps) - 1];
+  fr.loops = arraySlice(lps, 0, len(lps) - 1);
+  C_FRAMES[fi] = fr;
+  return ctx;
+}
+
+function emit0(op) {
+  C_CODE[len(C_CODE)] = op;
+  C_LINE_MAP[len(C_LINE_MAP)] = C_LINE;
+  if (C_TRACK_FILES) {
+    C_FILE_MAP[len(C_FILE_MAP)] = C_FILE_IDX;
+  }
+}
+
+function emit1(op, operand) {
+  emit0(op);
+  C_CODE[len(C_CODE)] = operand;
+  C_LINE_MAP[len(C_LINE_MAP)] = C_LINE;
+  if (C_TRACK_FILES) {
+    C_FILE_MAP[len(C_FILE_MAP)] = C_FILE_IDX;
+  }
+}
+
+function emit2(op, op1, op2) {
+  emit1(op, op1);
+  C_CODE[len(C_CODE)] = op2;
+  C_LINE_MAP[len(C_LINE_MAP)] = C_LINE;
+  if (C_TRACK_FILES) {
+    C_FILE_MAP[len(C_FILE_MAP)] = C_FILE_IDX;
+  }
+}
+
+function emitPlaceholder(op) {
+  var pos = len(C_CODE);
+  emit1(op, 0);
+  return pos;
+}
+
+function patchOperand(pos, operand) {
+  C_CODE[pos + 1] = operand;
+}
+
+function patchJump(pos) {
+  C_CODE[pos + 1] = len(C_CODE) - (pos + 2);
+}
+
+function emitJump(target) {
+  emit1(OP.JUMP, target - (len(C_CODE) + 2));
+}
+
+function patchPending(jumps, target) {
+  for (var i = 0; i < len(jumps); i += 1) {
+    var j = jumps[i];
+    var size = 0;
+    for (var b = 0; b < len(j.blocks); b += 1) {
+      size += C_CODE[j.blocks[b] + 1];
+    }
+    patchOperand(j.exitPos, size);
+    if (j.jumpPos >= 0) {
+      C_CODE[j.jumpPos + 1] = target - (j.jumpPos + 2);
+    }
+  }
+}
+
+function addConstant(value) {
+  var key = nil;
+  var vt = typeOf(value);
+  if (value == nil) {
+    key = "nil";
+  } else if (vt == "boolean") {
+    key = value ? "b:1" : "b:0";
+  } else if (vt == "string") {
+    key = "s:" + value;
+  } else if (vt == "number") {
+    if (value != value) {
+      key = "n:NaN";
+    } else if (value == 0 && atan2(value, -1) < 0) {
+      key = "n:-0";
+    } else {
+      key = "n:" + string(value);
+    }
+  }
+  if (key != nil && objHas(C_CONST_INDEX, key)) {
+    return objGet(C_CONST_INDEX, key);
+  }
+  var idx = len(C_CONSTANTS);
+  C_CONSTANTS[idx] = value;
+  if (key != nil) {
+    C_CONST_INDEX[key] = idx;
+  }
+  return idx;
+}
+
+function isTopLevel() {
+  return len(C_FRAMES) == 1 && curTryDepth() == 0 && len(C_FRAMES[0].scopeStack) == 1;
+}
+
+function isShadowedName(name) {
+  if (resolveLocal(name) != nil) {
+    return true;
+  }
+  if (resolveUpvalue(len(C_FRAMES) - 1, name) != nil) {
+    return true;
+  }
+  if (objHas(C_HOISTED, name) || objHas(C_FN_MAP, name)) {
+    return true;
+  }
+  if (len(C_FRAMES) == 1) {
+    return objHas(C_DECLARED_GLOBALS, name);
+  }
+  return objHas(C_GLOBAL_NAMES, name);
+}
+
+function storeVariable(varExpr) {
+  var name = varExpr.name.lexeme;
+  var localSlot = resolveLocal(name);
+  if (localSlot != nil) {
+    emit1(OP.SET_LOCAL, localSlot);
+    emit0(OP.POP);
+    return;
+  }
+  var uv = resolveUpvalue(len(C_FRAMES) - 1, name);
+  if (uv != nil) {
+    emit1(OP.SET_UPVALUE, uv);
+    emit0(OP.POP);
+    return;
+  }
+  if (!objHas(C_GLOBAL_NAMES, name)) {
+    cgError(varExpr.name, "Cannot assign to undefined variable.");
+    return;
+  }
+  emit1(OP.SET_GLOBAL, addConstant(name));
+}
+
+function lineOf(node) {
+  if (node == nil) {
+    return 0;
+  }
+  if (objHas(node, "line") && node.line != nil && node.line > 0) {
+    return node.line;
+  }
+  if (objHas(node, "operator") && node.operator != nil && node.operator.line != nil) {
+    return node.operator.line;
+  }
+  if (objHas(node, "keyword") && node.keyword != nil && node.keyword.line != nil) {
+    return node.keyword.line;
+  }
+  if (objHas(node, "name") && node.name != nil && node.name.line != nil) {
+    return node.name.line;
+  }
+  if (objHas(node, "callee") && node.callee != nil && objHas(node.callee, "name") && node.callee.name != nil && node.callee.name.line != nil) {
+    return node.callee.name.line;
+  }
+  if (objHas(node, "paren") && node.paren != nil && node.paren.line != nil) {
+    return node.paren.line;
+  }
+  return 0;
+}
+
+function evalConstLiteral(expr) {
+  var k = expr.kind;
+  if (k == "Literal") {
+    return { ok: true, value: expr.value };
+  }
+  if (k == "Grouping") {
+    return evalConstLiteral(expr.expression);
+  }
+  if (k == "Unary") {
+    var r = evalConstLiteral(expr.right);
+    if (!r.ok) {
+      return { ok: false };
+    }
+    var opType = expr.operator.type;
+    if (opType == TT.BANG) {
+      return { ok: true, value: r.value != false && r.value != nil ? false : true };
+    }
+    if (opType == TT.MINUS && typeOf(r.value) == "number" && isFinite(r.value)) {
+      return { ok: true, value: r.value == 0 ? 0 : -r.value };
+    }
+    return { ok: false };
+  }
+  if (k == "Binary") {
+    var l = evalConstLiteral(expr.left);
+    if (!l.ok) {
+      return { ok: false };
+    }
+    var rvRes = evalConstLiteral(expr.right);
+    if (!rvRes.ok) {
+      return { ok: false };
+    }
+    var lv = l.value;
+    var rv = rvRes.value;
+    var lt = typeOf(lv);
+    var rt = typeOf(rv);
+    var bop = expr.operator.type;
+
+    if (bop == TT.PLUS) {
+      if (lt == "number" && rt == "number") {
+        var sum = lv + rv;
+        return isFinite(sum) ? { ok: true, value: sum } : { ok: false };
+      }
+      if (lt == "string" && rt == "string" && len(lv) + len(rv) <= 1024) {
+        return { ok: true, value: lv + rv };
+      }
+      return { ok: false };
+    }
+    if (bop == TT.MINUS || bop == TT.STAR) {
+      if (lt == "number" && rt == "number") {
+        var res = bop == TT.MINUS ? lv - rv : lv * rv;
+        return isFinite(res) ? { ok: true, value: res } : { ok: false };
+      }
+      return { ok: false };
+    }
+    if (bop == TT.SLASH || bop == TT.PERCENT) {
+      if (lt == "number" && rt == "number" && rv != 0) {
+        var dres = bop == TT.SLASH ? lv / rv : lv % rv;
+        return isFinite(dres) ? { ok: true, value: dres } : { ok: false };
+      }
+      return { ok: false };
+    }
+    if (bop == TT.LESS || bop == TT.LESS_EQUAL || bop == TT.GREATER || bop == TT.GREATER_EQUAL) {
+      if (lt == "number" && rt == "number" && lv == lv && rv == rv) {
+        if (bop == TT.LESS) {
+          return { ok: true, value: lv < rv };
+        }
+        if (bop == TT.LESS_EQUAL) {
+          return { ok: true, value: lv <= rv };
+        }
+        if (bop == TT.GREATER) {
+          return { ok: true, value: lv > rv };
+        }
+        return { ok: true, value: lv >= rv };
+      }
+      if (lt == "string" && rt == "string") {
+        if (bop == TT.LESS) {
+          return { ok: true, value: lv < rv };
+        }
+        if (bop == TT.LESS_EQUAL) {
+          return { ok: true, value: lv <= rv };
+        }
+        if (bop == TT.GREATER) {
+          return { ok: true, value: lv > rv };
+        }
+        return { ok: true, value: lv >= rv };
+      }
+      return { ok: false };
+    }
+    if (bop == TT.EQUAL_EQUAL) {
+      return { ok: true, value: lv == rv };
+    }
+    if (bop == TT.BANG_EQUAL) {
+      return { ok: true, value: lv != rv };
+    }
+  }
+  return { ok: false };
+}
+
+function emitBinaryOpcode(opTok) {
+  var t = opTok.type;
+  if (t == TT.PLUS) {
+    emit0(OP.ADD);
+  } else if (t == TT.MINUS) {
+    emit0(OP.SUB);
+  } else if (t == TT.STAR) {
+    emit0(OP.MUL);
+  } else if (t == TT.SLASH) {
+    emit0(OP.DIV);
+  } else if (t == TT.PERCENT) {
+    emit0(OP.MOD);
+  } else {
+    cgError(opTok, "Unsupported compound operator " + opTok.lexeme);
+  }
+}
+
+function compileFunction(name, params, body, selfName, restParam, allowTopLevelNamed) {
+  var jumpOver = emitPlaceholder(OP.JUMP);
+  var fnAddr = len(C_CODE);
+  var topFrame = C_FRAMES[0];
+  var isTopLevelNamed = allowTopLevelNamed && len(C_FRAMES) == 1 && len(topFrame.scopeStack) == 1 && topFrame.tryDepth == 0 && name != "" && selfName == nil;
+
+  if (isTopLevelNamed) {
+    C_FN_MAP[name] = { name: name, address: fnAddr, arity: len(params), locals: 0 };
+  }
+
+  C_FRAMES[len(C_FRAMES)] = makeFrame();
+  for (var pi = 0; pi < len(params); pi += 1) {
+    declareLocal(params[pi].lexeme);
+  }
+  if (restParam != nil) {
+    declareLocal(restParam.lexeme);
+  }
+
+  var selfSlot = nil;
+  if (selfName != nil) {
+    var shadowedByParam = restParam != nil && restParam.lexeme == selfName;
+    if (!shadowedByParam) {
+      for (var si = 0; si < len(params); si += 1) {
+        if (params[si].lexeme == selfName) {
+          shadowedByParam = true;
+          break;
+        }
+      }
+    }
+    if (!shadowedByParam) {
+      selfSlot = declareLocal(selfName);
+    }
+  }
+
+  for (var bi = 0; bi < len(body); bi += 1) {
+    compileNode(body[bi]);
+    if (C_FAILED) {
+      break;
+    }
+  }
+  emit1(OP.CONST, addConstant(nil));
+  emit0(OP.RETURN);
+
+  var compiled = C_FRAMES[len(C_FRAMES) - 1];
+  C_FRAMES = arraySlice(C_FRAMES, 0, len(C_FRAMES) - 1);
+
+  var entry = { name: name, address: fnAddr, arity: len(params), locals: compiled.nextLocal };
+  if (restParam != nil) {
+    entry.variadic = true;
+  }
+  if (len(compiled.upvalues) > 0) {
+    entry.upvalues = compiled.upvalues;
+  }
+  if (selfSlot != nil) {
+    entry.selfSlot = selfSlot;
+  }
+  if (C_DEBUG && len(compiled.localNames) > 0) {
+    entry.localNames = compiled.localNames;
+  }
+  if (isTopLevelNamed) {
+    C_FN_MAP[name] = entry;
+  }
+  C_FUNCTIONS[len(C_FUNCTIONS)] = entry;
+  patchJump(jumpOver);
+  return entry;
+}
+
+function emitDecoratorContext(fnStmt, origName) {
+  emit1(OP.CONST, addConstant("__pulsarDecoratorContext"));
+  emit1(OP.CONST, addConstant(true));
+  emit1(OP.CONST, addConstant("kind"));
+  emit1(OP.CONST, addConstant("function"));
+  emit1(OP.CONST, addConstant("name"));
+  emit1(OP.CONST, addConstant(origName));
+  emit1(OP.CONST, addConstant("params"));
+  for (var pi = 0; pi < len(fnStmt.params); pi += 1) {
+    emit1(OP.CONST, addConstant(fnStmt.params[pi].lexeme));
+  }
+  emit1(OP.NEW_ARRAY, len(fnStmt.params));
+  emit1(OP.CONST, addConstant("restParam"));
+  emit1(OP.CONST, addConstant(fnStmt.restParam != nil ? fnStmt.restParam.lexeme : nil));
+  emit1(OP.CONST, addConstant("arity"));
+  emit1(OP.CONST, addConstant(len(fnStmt.params)));
+  emit1(OP.CONST, addConstant("variadic"));
+  emit1(OP.CONST, addConstant(fnStmt.restParam != nil));
+  emit1(OP.NEW_OBJECT, 7);
+  var ctxSlot = declareLocal("@ctx");
+  emit1(OP.SET_LOCAL, ctxSlot);
+  emit0(OP.POP);
+  return ctxSlot;
+}
+
+function compileFunctionStmt(stmt) {
+  var isTop = len(C_FRAMES) == 1 && len(C_FRAMES[0].scopeStack) == 1 && curTryDepth() == 0;
+  if (len(stmt.decorators) == 0) {
+    if (isTop) {
+      compileFunction(stmt.name.lexeme, stmt.params, stmt.body, nil, stmt.restParam, true);
+      return;
+    }
+    var slot = declareLocal(stmt.name.lexeme);
+    var entry = compileFunction(stmt.name.lexeme, stmt.params, stmt.body, nil, stmt.restParam, false);
+    emit1(OP.CLOSURE, entry.address);
+    emit1(OP.SET_LOCAL, slot);
+    emit0(OP.POP);
+    return;
+  }
+
+  var origName = stmt.originalName != nil ? stmt.originalName : stmt.name.lexeme;
+  var classified = [];
+  for (var ci = 0; ci < len(stmt.decorators); ci += 1) {
+    classified[ci] = classifyBuiltinDecorator(stmt.decorators[ci], isShadowedName);
+  }
+
+  var targetSlot = -1;
+  if (isTop) {
+    if (objHas(C_DECLARED_GLOBALS, stmt.name.lexeme)) {
+      cgError(stmt.name, "Variable with this name already declared in this scope.");
+      return;
+    }
+    C_DECLARED_GLOBALS[stmt.name.lexeme] = true;
+  } else {
+    var fi = len(C_FRAMES) - 1;
+    var fr = C_FRAMES[fi];
+    var ss = fr.scopeStack;
+    var encIdx = len(ss) - 1;
+    var encScope = ss[encIdx];
+    if (objHas(encScope, stmt.name.lexeme)) {
+      cgError(stmt.name, "Local '" + stmt.name.lexeme + "' already declared");
+      return;
+    }
+    targetSlot = fr.nextLocal;
+    if (C_DEBUG) {
+      var lns = fr.localNames;
+      while (len(lns) < targetSlot) {
+        lns[len(lns)] = "";
+      }
+      lns[targetSlot] = stmt.name.lexeme;
+      fr.localNames = lns;
+    }
+    fr.nextLocal = targetSlot + 1;
+    C_FRAMES[fi] = fr;
+  }
+
+  var startLocal = curNextLocal();
+  beginScope();
+  var enterPos = emitPlaceholder(OP.ENTER_BLOCK);
+  pushOpenBlock(enterPos);
+
+  var decSlots = [];
+  var needsCtx = false;
+  for (var i = 0; i < len(classified); i += 1) {
+    var c = classified[i];
+    if (c.kind == "handler") {
+      if (c.nameExpr != nil) {
+        compileNode(c.nameExpr);
+      } else {
+        emit1(OP.CONST, addConstant(origName));
+      }
+      var hSlot = declareLocal("@d" + string(i));
+      emit1(OP.SET_LOCAL, hSlot);
+      emit0(OP.POP);
+      decSlots[i] = hSlot;
+    } else if (c.kind == "on") {
+      compileNode(c.eventExpr);
+      var oSlot = declareLocal("@d" + string(i));
+      emit1(OP.SET_LOCAL, oSlot);
+      emit0(OP.POP);
+      decSlots[i] = oSlot;
+    } else if (c.kind == "deprecated") {
+      if (c.messageExpr != nil) {
+        compileNode(c.messageExpr);
+        emit0(OP.POP);
+      }
+      decSlots[i] = -1;
+    } else {
+      needsCtx = true;
+      compileNode(c.expr);
+      var cSlot = declareLocal("@d" + string(i));
+      emit1(OP.SET_LOCAL, cSlot);
+      emit0(OP.POP);
+      decSlots[i] = cSlot;
+    }
+  }
+
+  if (!isTop) {
+    var fi2 = len(C_FRAMES) - 1;
+    var fr2 = C_FRAMES[fi2];
+    var ss2 = fr2.scopeStack;
+    var outerIdx = len(ss2) - 2;
+    var outerSc = ss2[outerIdx];
+    outerSc[stmt.name.lexeme] = targetSlot;
+    ss2[outerIdx] = outerSc;
+    fr2.scopeStack = ss2;
+    C_FRAMES[fi2] = fr2;
+  }
+
+  var fnEntry = compileFunction(origName, stmt.params, stmt.body, nil, stmt.restParam, false);
+  var fnSlot = isTop ? declareLocal("@fn") : targetSlot;
+  emit1(OP.CLOSURE, fnEntry.address);
+  emit1(OP.SET_LOCAL, fnSlot);
+  if (isTop) {
+    emit1(OP.DEFINE_GLOBAL, addConstant(stmt.name.lexeme));
+  } else {
+    emit0(OP.POP);
+  }
+
+  var ctxSlot = needsCtx ? emitDecoratorContext(stmt, origName) : -1;
+
+  for (var ai = len(classified) - 1; ai >= 0; ai -= 1) {
+    var ac = classified[ai];
+    if (ac.kind == "handler") {
+      emit1(OP.GET_LOCAL, decSlots[ai]);
+      emit1(OP.GET_LOCAL, fnSlot);
+      emit2(OP.HOST_CALL, addConstant("registerHandler"), 2);
+      emit0(OP.POP);
+    } else if (ac.kind == "on") {
+      emit1(OP.GET_LOCAL, decSlots[ai]);
+      emit1(OP.GET_LOCAL, fnSlot);
+      emit2(OP.HOST_CALL, addConstant("on"), 2);
+      emit0(OP.POP);
+    } else if (ac.kind != "deprecated") {
+      emit1(OP.GET_LOCAL, decSlots[ai]);
+      emit1(OP.GET_LOCAL, fnSlot);
+      emit1(OP.GET_LOCAL, ctxSlot);
+      emit2(OP.HOST_CALL, addConstant("applyDecorator"), 3);
+      emit1(OP.SET_LOCAL, fnSlot);
+      emit0(OP.POP);
+    }
+  }
+
+  if (isTop) {
+    emit1(OP.GET_LOCAL, fnSlot);
+    emit1(OP.SET_GLOBAL, addConstant(stmt.name.lexeme));
+  }
+
+  var newLocals = curNextLocal() - startLocal;
+  patchOperand(enterPos, newLocals);
+  emit1(OP.EXIT_BLOCK, newLocals);
+  popOpenBlock();
+  endScope(startLocal);
+}
+
+function emitKeyPlan(plan) {
+  if (plan.isLit) {
+    emit1(OP.CONST, addConstant(plan.val));
+  } else {
+    emit1(OP.GET_LOCAL, plan.slot);
+  }
+}
+
+function rebuildSetIndex(rootVar, steps, keyPlans, valSlot, depth) {
+  if (depth == len(steps)) {
+    emit1(OP.GET_LOCAL, valSlot);
+    return;
+  }
+  compileNode(rootVar);
+  for (var j = 0; j < depth; j += 1) {
+    emitKeyPlan(keyPlans[j]);
+    emit1(OP.INDEX_GET, steps[j].member ? 1 : 0);
+  }
+  emitKeyPlan(keyPlans[depth]);
+  rebuildSetIndex(rootVar, steps, keyPlans, valSlot, depth + 1);
+  emit1(OP.INDEX_SET, steps[depth].member ? 1 : 0);
+}
+
+function compileSetIndexExpr(expr) {
+  var revSteps = [];
+  var cur = expr.target;
+  while (cur != nil && cur.kind == "IndexExpr") {
+    revSteps[len(revSteps)] = cur;
+    cur = cur.object;
+  }
+  var steps = [];
+  for (var ri = len(revSteps) - 1; ri >= 0; ri -= 1) {
+    steps[len(steps)] = revSteps[ri];
+  }
+  var rootVar = cur;
+
+  if (len(steps) == 1 && expr.operator == nil) {
+    compileNode(rootVar);
+    compileNode(steps[0].index);
+    compileNode(expr.value);
+    emit1(OP.INDEX_SET, steps[0].member ? 1 : 0);
+    storeVariable(rootVar);
+    emit1(OP.CONST, addConstant(nil));
+    return;
+  }
+
+  var startLocal = curNextLocal();
+  beginScope();
+  var enterPos = emitPlaceholder(OP.ENTER_BLOCK);
+  pushOpenBlock(enterPos);
+
+  var keyPlans = [];
+  for (var i = 0; i < len(steps); i += 1) {
+    var st = steps[i];
+    if (st.index.kind == "Literal") {
+      keyPlans[i] = { isLit: true, val: st.index.value };
+    } else {
+      compileNode(st.index);
+      var kSlot = declareLocal("@k" + string(i));
+      emit1(OP.SET_LOCAL, kSlot);
+      emit0(OP.POP);
+      keyPlans[i] = { isLit: false, slot: kSlot };
+    }
+  }
+
+  if (expr.operator != nil) {
+    compileNode(rootVar);
+    for (var gi = 0; gi < len(steps); gi += 1) {
+      emitKeyPlan(keyPlans[gi]);
+      emit1(OP.INDEX_GET, steps[gi].member ? 1 : 0);
+    }
+    compileNode(expr.value);
+    emitBinaryOpcode(expr.operator);
+  } else {
+    compileNode(expr.value);
+  }
+  var valSlot = declareLocal("@val");
+  emit1(OP.SET_LOCAL, valSlot);
+  emit0(OP.POP);
+
+  rebuildSetIndex(rootVar, steps, keyPlans, valSlot, 0);
+  storeVariable(rootVar);
+
+  var newLocals = curNextLocal() - startLocal;
+  patchOperand(enterPos, newLocals);
+  emit1(OP.EXIT_BLOCK, newLocals);
+  popOpenBlock();
+  endScope(startLocal);
+
+  emit1(OP.CONST, addConstant(nil));
+}
+
+function compileCallExpr(expr) {
+  if (expr.callee.kind != "Variable" || resolveLocal(expr.callee.name.lexeme) != nil || resolveUpvalue(len(C_FRAMES) - 1, expr.callee.name.lexeme) != nil || objHas(C_GLOBAL_NAMES, expr.callee.name.lexeme)) {
+    compileNode(expr.callee);
+    for (var ai = 0; ai < len(expr.arguments); ai += 1) {
+      compileNode(expr.arguments[ai]);
+    }
+    emit1(OP.CALL_VALUE, len(expr.arguments));
+    return;
+  }
+
+  var calleeName = expr.callee.name.lexeme;
+  var argCount = len(expr.arguments);
+  if (!objHas(C_FN_MAP, calleeName) && !objHas(C_HOISTED, calleeName)) {
+    if (calleeName == "yield" && argCount == 0) {
+      emit0(OP.YIELD);
+      emit1(OP.CONST, addConstant(nil));
+      return;
+    }
+    if (calleeName == "sleep" && argCount == 1) {
+      compileNode(expr.arguments[0]);
+      emit0(OP.SLEEP);
+      emit1(OP.CONST, addConstant(nil));
+      return;
+    }
+    if (calleeName == "emit" && (argCount == 1 || argCount == 2)) {
+      emit1(OP.CONST, addConstant("name"));
+      compileNode(expr.arguments[0]);
+      emit1(OP.CONST, addConstant("payload"));
+      if (argCount == 2) {
+        compileNode(expr.arguments[1]);
+      } else {
+        emit1(OP.CONST, addConstant(nil));
+      }
+      emit1(OP.NEW_OBJECT, 2);
+      emit0(OP.EMIT_EVENT);
+      emit0(OP.POP);
+      emit1(OP.CONST, addConstant(nil));
+      return;
+    }
+    if (calleeName == "pollEvent" && argCount == 0) {
+      emit0(OP.POLL_EVENT);
+      return;
+    }
+    if (calleeName == "callApply" && argCount == 2) {
+      compileNode(expr.arguments[0]);
+      compileNode(expr.arguments[1]);
+      emit0(OP.CALL_APPLY);
+      return;
+    }
+  }
+
+  for (var bi = 0; bi < argCount; bi += 1) {
+    compileNode(expr.arguments[bi]);
+  }
+  if (objHas(C_FN_MAP, calleeName)) {
+    var fn = objGet(C_FN_MAP, calleeName);
+    emit2(OP.CALL, fn.address, argCount);
+    return;
+  }
+  if (objHas(C_HOISTED, calleeName)) {
+    emit1(OP.CALL, 0);
+    C_CALL_FIXUPS[len(C_CALL_FIXUPS)] = { operandPos: len(C_CODE) - 1, name: calleeName };
+    C_CODE[len(C_CODE)] = argCount;
+    C_LINE_MAP[len(C_LINE_MAP)] = C_LINE;
+    if (C_TRACK_FILES) {
+      C_FILE_MAP[len(C_FILE_MAP)] = C_FILE_IDX;
+    }
+    return;
+  }
+
+  var host = C_REGISTRY != nil ? lookupHostFunction(C_REGISTRY, calleeName) : nil;
+  if (host == nil) {
+    cgError(expr.callee.name, "Unknown function '" + cgDisplayName(expr.callee.name) + "'.");
+    return;
+  }
+  var errMsg = arityError(host, argCount);
+  if (errMsg != nil) {
+    cgError(expr.paren, errMsg);
+    return;
+  }
+  emit2(OP.HOST_CALL, addConstant(calleeName), argCount);
+}
+
+function compileNode(node) {
+  if (C_FAILED || node == nil) {
+    return;
+  }
+  var savedLine = C_LINE;
+  var savedFile = C_FILE_IDX;
+  var nl = lineOf(node);
+  if (nl > 0) {
+    C_LINE = nl;
+  }
+  if (objHas(node, "sourceIndex") && node.sourceIndex != nil) {
+    C_FILE_IDX = node.sourceIndex;
+  }
+
+  var k = node.kind;
+  if (k == "ExpressionStmt") {
+    compileNode(node.expression);
+    emit0(OP.POP);
+  } else if (k == "PrintStmt") {
+    compileNode(node.expression);
+    emit0(OP.PRINT);
+  } else if (k == "VarStmt") {
+    C_LINE = node.name.line;
+    if (node.initializer != nil) {
+      compileNode(node.initializer);
+    } else {
+      emit1(OP.CONST, addConstant(nil));
+    }
+    if (isTopLevel()) {
+      var gName = node.name.lexeme;
+      if (objHas(C_DECLARED_GLOBALS, gName)) {
+        cgError(node.name, "Variable with this name already declared in this scope.");
+      } else {
+        C_DECLARED_GLOBALS[gName] = true;
+        emit1(OP.DEFINE_GLOBAL, addConstant(gName));
+      }
+    } else {
+      var lSlot = declareLocal(node.name.lexeme);
+      emit1(OP.SET_LOCAL, lSlot);
+      emit0(OP.POP);
+    }
+  } else if (k == "BlockStmt") {
+    var bStart = curNextLocal();
+    beginScope();
+    var bEnter = emitPlaceholder(OP.ENTER_BLOCK);
+    pushOpenBlock(bEnter);
+    for (var bi = 0; bi < len(node.statements); bi += 1) {
+      compileNode(node.statements[bi]);
+    }
+    var bLocals = curNextLocal() - bStart;
+    patchOperand(bEnter, bLocals);
+    emit1(OP.EXIT_BLOCK, bLocals);
+    popOpenBlock();
+    endScope(bStart);
+  } else if (k == "BreakStmt") {
+    var fi = len(C_FRAMES) - 1;
+    var fr = C_FRAMES[fi];
+    var lps = fr.loops;
+    if (len(lps) == 0) {
+      cgError(node.keyword, "'" + node.keyword.lexeme + "' must be inside a loop.");
+    } else {
+      var li = len(lps) - 1;
+      var lctx = lps[li];
+      for (var ti = lctx.tryDepth; ti < fr.tryDepth; ti += 1) {
+        emit0(OP.TRY_POP);
+      }
+      var pending = {
+        exitPos: emitPlaceholder(OP.EXIT_BLOCK),
+        blocks: arraySlice(fr.openBlocks, lctx.blockDepth, len(fr.openBlocks)),
+        jumpPos: -1
+      };
+      if (node.isContinue && lctx.continueTarget != nil) {
+        emitJump(lctx.continueTarget);
+        var conts = lctx.continues;
+        conts[len(conts)] = pending;
+        lctx.continues = conts;
+      } else {
+        pending.jumpPos = emitPlaceholder(OP.JUMP);
+        if (node.isContinue) {
+          var conts2 = lctx.continues;
+          conts2[len(conts2)] = pending;
+          lctx.continues = conts2;
+        } else {
+          var brks = lctx.breaks;
+          brks[len(brks)] = pending;
+          lctx.breaks = brks;
+        }
+      }
+      lps[li] = lctx;
+      fr.loops = lps;
+      C_FRAMES[fi] = fr;
+    }
+  } else if (k == "ForOfStmt") {
+    var ofStart = curNextLocal();
+    beginScope();
+    var ofEnter = emitPlaceholder(OP.ENTER_BLOCK);
+    pushOpenBlock(ofEnter);
+    compileNode(node.iterable);
+    emit0(OP.ITER_ITEMS);
+    var itemsSlot = declareLocal("@items");
+    emit1(OP.SET_LOCAL, itemsSlot);
+    emit0(OP.POP);
+    var indexSlot = declareLocal("@index");
+    emit1(OP.CONST, addConstant(0));
+    emit1(OP.SET_LOCAL, indexSlot);
+    emit0(OP.POP);
+    var itemSlot = declareLocal(node.name.lexeme);
+
+    var ofLoopStart = len(C_CODE);
+    emit1(OP.GET_LOCAL, indexSlot);
+    emit1(OP.GET_LOCAL, itemsSlot);
+    emit2(OP.HOST_CALL, addConstant("arrayLen"), 1);
+    emit0(OP.LESS);
+    var ofExitJump = emitPlaceholder(OP.JUMP_IF_FALSE);
+    emit1(OP.GET_LOCAL, itemsSlot);
+    emit1(OP.GET_LOCAL, indexSlot);
+    emit1(OP.INDEX_GET, 0);
+    emit1(OP.SET_LOCAL, itemSlot);
+    emit0(OP.POP);
+
+    beginLoop(nil);
+    compileNode(node.body);
+    var ofCtx = popLoop();
+
+    var ofContinueAt = len(C_CODE);
+    emit1(OP.CLOSE_UPVALUE, itemSlot);
+    emit1(OP.GET_LOCAL, indexSlot);
+    emit1(OP.CONST, addConstant(1));
+    emit0(OP.ADD);
+    emit1(OP.SET_LOCAL, indexSlot);
+    emit0(OP.POP);
+    emitJump(ofLoopStart);
+    patchJump(ofExitJump);
+    var ofExitAt = len(C_CODE);
+
+    var ofLocals = curNextLocal() - ofStart;
+    patchOperand(ofEnter, ofLocals);
+    emit1(OP.EXIT_BLOCK, ofLocals);
+    popOpenBlock();
+    endScope(ofStart);
+    patchPending(ofCtx.continues, ofContinueAt);
+    patchPending(ofCtx.breaks, ofExitAt);
+  } else if (k == "IfStmt") {
+    compileNode(node.condition);
+    var jifFalse = emitPlaceholder(OP.JUMP_IF_FALSE);
+    compileNode(node.thenBranch);
+    var jEnd = emitPlaceholder(OP.JUMP);
+    patchJump(jifFalse);
+    if (node.elseBranch != nil) {
+      compileNode(node.elseBranch);
+    }
+    patchJump(jEnd);
+  } else if (k == "WhileStmt") {
+    var wStart = len(C_CODE);
+    compileNode(node.condition);
+    var wExit = emitPlaceholder(OP.JUMP_IF_FALSE);
+    beginLoop(wStart);
+    compileNode(node.body);
+    var wCtx = popLoop();
+    emitJump(wStart);
+    patchJump(wExit);
+    patchPending(wCtx.continues, wStart);
+    patchPending(wCtx.breaks, len(C_CODE));
+  } else if (k == "ForStmt") {
+    var fStart = curNextLocal();
+    beginScope();
+    var fEnter = emitPlaceholder(OP.ENTER_BLOCK);
+    pushOpenBlock(fEnter);
+    if (node.initializer != nil) {
+      compileNode(node.initializer);
+    }
+    var fLoopStart = len(C_CODE);
+    var fExitJump = -1;
+    if (node.condition != nil) {
+      compileNode(node.condition);
+      fExitJump = emitPlaceholder(OP.JUMP_IF_FALSE);
+    }
+    beginLoop(nil);
+    compileNode(node.body);
+    var fCtx = popLoop();
+    var fContinueAt = len(C_CODE);
+    if (node.increment != nil) {
+      compileNode(node.increment);
+      emit0(OP.POP);
+    }
+    emitJump(fLoopStart);
+    if (fExitJump != -1) {
+      patchJump(fExitJump);
+    }
+    var fExitAt = len(C_CODE);
+    var fLocals = curNextLocal() - fStart;
+    patchOperand(fEnter, fLocals);
+    emit1(OP.EXIT_BLOCK, fLocals);
+    popOpenBlock();
+    endScope(fStart);
+    patchPending(fCtx.continues, fContinueAt);
+    patchPending(fCtx.breaks, fExitAt);
+  } else if (k == "FunctionStmt") {
+    compileFunctionStmt(node);
+  } else if (k == "ReturnStmt") {
+    if (node.value != nil) {
+      compileNode(node.value);
+    } else {
+      emit1(OP.CONST, addConstant(nil));
+    }
+    emit0(OP.RETURN);
+  } else if (k == "TryCatchStmt") {
+    var tryPushPos = emitPlaceholder(OP.TRY_PUSH);
+    var tryStartLocal = curNextLocal();
+    beginScope();
+    var tryEnterPos = emitPlaceholder(OP.ENTER_BLOCK);
+    pushOpenBlock(tryEnterPos);
+    setCurTryDepth(curTryDepth() + 1);
+    for (var ti2 = 0; ti2 < len(node.tryBlock); ti2 += 1) {
+      compileNode(node.tryBlock[ti2]);
+    }
+    setCurTryDepth(curTryDepth() - 1);
+    var tryLocals = curNextLocal() - tryStartLocal;
+    patchOperand(tryEnterPos, tryLocals);
+    emit1(OP.EXIT_BLOCK, tryLocals);
+    popOpenBlock();
+    endScope(tryStartLocal);
+
+    emit0(OP.TRY_POP);
+    var jumpOverCatch = emitPlaceholder(OP.JUMP);
+    patchJump(tryPushPos);
+
+    if (node.catchParam != nil) {
+      var cStartLocal = curNextLocal();
+      beginScope();
+      var paramEnterPos = emitPlaceholder(OP.ENTER_BLOCK);
+      patchOperand(paramEnterPos, 1);
+      pushOpenBlock(paramEnterPos);
+      declareLocal(node.catchParam);
+
+      var bodyStartLocal = curNextLocal();
+      var bodyEnterPos = emitPlaceholder(OP.ENTER_BLOCK);
+      pushOpenBlock(bodyEnterPos);
+      for (var ci = 0; ci < len(node.catchBlock); ci += 1) {
+        compileNode(node.catchBlock[ci]);
+      }
+      var bodyLocals = curNextLocal() - bodyStartLocal;
+      patchOperand(bodyEnterPos, bodyLocals);
+      emit1(OP.EXIT_BLOCK, bodyLocals + 1);
+      popOpenBlock();
+      popOpenBlock();
+      endScope(cStartLocal);
+    } else {
+      emit0(OP.POP);
+      var ncStartLocal = curNextLocal();
+      beginScope();
+      var ncEnterPos = emitPlaceholder(OP.ENTER_BLOCK);
+      pushOpenBlock(ncEnterPos);
+      for (var nci = 0; nci < len(node.catchBlock); nci += 1) {
+        compileNode(node.catchBlock[nci]);
+      }
+      var ncLocals = curNextLocal() - ncStartLocal;
+      patchOperand(ncEnterPos, ncLocals);
+      emit1(OP.EXIT_BLOCK, ncLocals);
+      popOpenBlock();
+      endScope(ncStartLocal);
+    }
+    patchJump(jumpOverCatch);
+  } else if (k == "ImportStmt") {
+    cgError(node.keyword, "Imports must be resolved by the module linker before compilation.");
+  } else if (k == "ExportStmt") {
+    if (node.declaration != nil) {
+      compileNode(node.declaration);
+    }
+  } else if (k == "Literal") {
+    emit1(OP.CONST, addConstant(node.value));
+  } else if (k == "Grouping") {
+    compileNode(node.expression);
+  } else if (k == "Unary") {
+    var uFolded = evalConstLiteral(node);
+    if (uFolded.ok) {
+      emit1(OP.CONST, addConstant(uFolded.value));
+    } else {
+      compileNode(node.right);
+      if (node.operator.type == TT.MINUS) {
+        emit0(OP.NEG);
+      } else if (node.operator.type == TT.BANG) {
+        emit0(OP.NOT);
+      } else {
+        cgError(node.operator, "Unsupported unary operator " + node.operator.lexeme);
+      }
+    }
+  } else if (k == "Binary") {
+    var bFolded = evalConstLiteral(node);
+    if (bFolded.ok) {
+      emit1(OP.CONST, addConstant(bFolded.value));
+    } else {
+      var bop = node.operator.type;
+      if (bop == TT.AND) {
+        compileNode(node.left);
+        var toFalse = emitPlaceholder(OP.JUMP_IF_FALSE);
+        compileNode(node.right);
+        emit0(OP.NOT);
+        emit0(OP.NOT);
+        var toEndAnd = emitPlaceholder(OP.JUMP);
+        patchJump(toFalse);
+        emit1(OP.CONST, addConstant(false));
+        patchJump(toEndAnd);
+      } else if (bop == TT.OR) {
+        compileNode(node.left);
+        var toRight = emitPlaceholder(OP.JUMP_IF_FALSE);
+        emit1(OP.CONST, addConstant(true));
+        var toEndOr = emitPlaceholder(OP.JUMP);
+        patchJump(toRight);
+        compileNode(node.right);
+        emit0(OP.NOT);
+        emit0(OP.NOT);
+        patchJump(toEndOr);
+      } else {
+        compileNode(node.left);
+        compileNode(node.right);
+        if (bop == TT.PLUS) {
+          emit0(OP.ADD);
+        } else if (bop == TT.MINUS) {
+          emit0(OP.SUB);
+        } else if (bop == TT.STAR) {
+          emit0(OP.MUL);
+        } else if (bop == TT.SLASH) {
+          emit0(OP.DIV);
+        } else if (bop == TT.PERCENT) {
+          emit0(OP.MOD);
+        } else if (bop == TT.EQUAL_EQUAL) {
+          emit0(OP.EQUAL);
+        } else if (bop == TT.BANG_EQUAL) {
+          emit0(OP.NOT_EQUAL);
+        } else if (bop == TT.GREATER) {
+          emit0(OP.GREATER);
+        } else if (bop == TT.GREATER_EQUAL) {
+          emit0(OP.GREATER_EQUAL);
+        } else if (bop == TT.LESS) {
+          emit0(OP.LESS);
+        } else if (bop == TT.LESS_EQUAL) {
+          emit0(OP.LESS_EQUAL);
+        } else {
+          cgError(node.operator, "Unsupported binary operator " + node.operator.lexeme);
+        }
+      }
+    }
+  } else if (k == "Variable") {
+    var vName = node.name.lexeme;
+    var vLocal = resolveLocal(vName);
+    if (vLocal != nil) {
+      emit1(OP.GET_LOCAL, vLocal);
+    } else {
+      var vUv = resolveUpvalue(len(C_FRAMES) - 1, vName);
+      if (vUv != nil) {
+        emit1(OP.GET_UPVALUE, vUv);
+      } else if (!objHas(C_GLOBAL_NAMES, vName)) {
+        if (objHas(C_FN_MAP, vName)) {
+          emit1(OP.FUNC, objGet(C_FN_MAP, vName).address);
+        } else if (objHas(C_HOISTED, vName)) {
+          emit1(OP.FUNC, 0);
+          C_CALL_FIXUPS[len(C_CALL_FIXUPS)] = { operandPos: len(C_CODE) - 1, name: vName };
+        } else {
+          cgError(node.name, "Variable is not defined.");
+        }
+      } else {
+        emit1(OP.GET_GLOBAL, addConstant(vName));
+      }
+    }
+  } else if (k == "Assign") {
+    compileNode(node.value);
+    var aName = node.name.lexeme;
+    var aLocal = resolveLocal(aName);
+    if (aLocal != nil) {
+      emit1(OP.SET_LOCAL, aLocal);
+    } else {
+      var aUv = resolveUpvalue(len(C_FRAMES) - 1, aName);
+      if (aUv != nil) {
+        emit1(OP.SET_UPVALUE, aUv);
+      } else if (!objHas(C_GLOBAL_NAMES, aName)) {
+        cgError(node.name, "Cannot assign to undefined variable.");
+      } else {
+        var nameIdx = addConstant(aName);
+        emit1(OP.SET_GLOBAL, nameIdx);
+        emit1(OP.GET_GLOBAL, nameIdx);
+      }
+    }
+  } else if (k == "IndexExpr") {
+    compileNode(node.object);
+    compileNode(node.index);
+    emit1(OP.INDEX_GET, node.member ? 1 : 0);
+  } else if (k == "SetIndex") {
+    compileSetIndexExpr(node);
+  } else if (k == "TernaryExpr") {
+    compileNode(node.condition);
+    var toElse = emitPlaceholder(OP.JUMP_IF_FALSE);
+    compileNode(node.thenBranch);
+    var toEndT = emitPlaceholder(OP.JUMP);
+    patchJump(toElse);
+    compileNode(node.elseBranch);
+    patchJump(toEndT);
+  } else if (k == "TemplateLiteralExpr") {
+    var parts = node.parts;
+    if (len(parts) == 0) {
+      emit1(OP.CONST, addConstant(""));
+    } else if (len(parts) == 1) {
+      if (parts[0].kind == "Literal" && typeOf(parts[0].value) == "string") {
+        emit1(OP.CONST, addConstant(parts[0].value));
+      } else {
+        emit1(OP.CONST, addConstant(""));
+        compileNode(parts[0]);
+        emit0(OP.ADD);
+      }
+    } else {
+      var emitted = 0;
+      for (var tpi = 0; tpi < len(parts); tpi += 1) {
+        var pt = parts[tpi];
+        if (pt.kind == "Literal" && pt.value == "" && emitted >= 2) {
+          continue;
+        }
+        if (tpi == 0 && pt.kind == "Literal" && pt.value == "" && len(parts) >= 2 && parts[1].kind == "Literal" && typeOf(parts[1].value) == "string") {
+          continue;
+        }
+        compileNode(pt);
+        emitted += 1;
+        if (emitted > 1) {
+          emit0(OP.ADD);
+        }
+      }
+      if (emitted == 0) {
+        emit1(OP.CONST, addConstant(""));
+      }
+    }
+  } else if (k == "FunctionExpr") {
+    var selfN = node.name != nil ? node.name.lexeme : nil;
+    var fExprName = selfN != nil ? selfN : "";
+    var fExprEntry = compileFunction(fExprName, node.params, node.body, selfN, node.restParam, false);
+    emit1(OP.CLOSURE, fExprEntry.address);
+  } else if (k == "Call") {
+    compileCallExpr(node);
+  } else if (k == "ArrayExpr") {
+    for (var ei = 0; ei < len(node.elements); ei += 1) {
+      compileNode(node.elements[ei]);
+    }
+    emit1(OP.NEW_ARRAY, len(node.elements));
+  } else if (k == "ObjectExpr") {
+    for (var oi = 0; oi < len(node.properties); oi += 1) {
+      var prop = node.properties[oi];
+      emit1(OP.CONST, addConstant(prop.key));
+      compileNode(prop.value);
+    }
+    emit1(OP.NEW_OBJECT, len(node.properties));
+  } else {
+    cgError(nil, "Unsupported AST node kind '" + string(k) + "'.");
+  }
+
+  C_LINE = savedLine;
+  C_FILE_IDX = savedFile;
+}
+
+export function compileChunk(statements, sources, hostRegistry, opts) {
+  C_CONSTANTS = [];
+  C_CONST_INDEX = {};
+  C_CODE = [];
+  C_FUNCTIONS = [];
+  C_LINE_MAP = [];
+  C_SOURCES = sources != nil && len(sources) > 1 ? arraySlice(sources, 0, len(sources)) : [];
+  C_FILE_MAP = [];
+  C_TRACK_FILES = len(C_SOURCES) > 1;
+  C_DEBUG = opts != nil && objHas(opts, "debug") && opts.debug == true;
+  C_LINE = 1;
+  C_FILE_IDX = 0;
+  C_FRAMES = [makeFrame()];
+  C_FN_MAP = {};
+  C_HOISTED = {};
+  C_CALL_FIXUPS = [];
+  C_GLOBAL_NAMES = {};
+  C_DECLARED_GLOBALS = {};
+  C_REGISTRY = hostRegistry;
+  C_ERRORS = [];
+  C_FAILED = false;
+
+  for (var i = 0; i < len(statements); i += 1) {
+    var raw = statements[i];
+    var st = raw.kind == "ExportStmt" && raw.declaration != nil ? raw.declaration : raw;
+    if (st.kind == "FunctionStmt") {
+      if (len(st.decorators) == 0) {
+        C_HOISTED[st.name.lexeme] = true;
+      } else {
+        C_GLOBAL_NAMES[st.name.lexeme] = true;
+      }
+    } else if (st.kind == "VarStmt") {
+      C_GLOBAL_NAMES[st.name.lexeme] = true;
+    }
+  }
+
+  for (var j = 0; j < len(statements); j += 1) {
+    if (C_FAILED) {
+      break;
+    }
+    compileNode(statements[j]);
+  }
+  if (!C_FAILED) {
+    emit0(OP.HALT);
+    for (var fi = 0; fi < len(C_CALL_FIXUPS); fi += 1) {
+      var fix = C_CALL_FIXUPS[fi];
+      if (!objHas(C_FN_MAP, fix.name)) {
+        cgError(nil, "internal: hoisted function '" + fix.name + "' was never compiled");
+        break;
+      }
+      C_CODE[fix.operandPos] = objGet(C_FN_MAP, fix.name).address;
+    }
+  }
+
+  var chunk = {
+    constants: C_CONSTANTS,
+    code: C_CODE,
+    functions: C_FUNCTIONS,
+    lineMap: C_LINE_MAP
+  };
+  if (C_TRACK_FILES) {
+    chunk.sources = C_SOURCES;
+    chunk.fileMap = C_FILE_MAP;
+  }
+
+  var outErrors = C_ERRORS;
+  var ok = !C_FAILED;
+
+  C_CONSTANTS = [];
+  C_CONST_INDEX = {};
+  C_CODE = [];
+  C_FUNCTIONS = [];
+  C_LINE_MAP = [];
+  C_SOURCES = [];
+  C_FILE_MAP = [];
+  C_FRAMES = [];
+  C_FN_MAP = {};
+  C_HOISTED = {};
+  C_CALL_FIXUPS = [];
+  C_GLOBAL_NAMES = {};
+  C_DECLARED_GLOBALS = {};
+  C_REGISTRY = nil;
+  C_ERRORS = [];
+
+  return { ok: ok, chunk: ok ? chunk : nil, errors: outErrors };
+}
+
+function serializeFunctionEntry(fn) {
+  var fields = [
+    "\"name\": " + jsonStringify(fn.name),
+    "\"address\": " + jsonStringify(fn.address),
+    "\"arity\": " + jsonStringify(fn.arity),
+    "\"locals\": " + jsonStringify(fn.locals)
+  ];
+  if (objHas(fn, "variadic") && fn.variadic == true) {
+    fields[len(fields)] = "\"variadic\": true";
+  }
+  if (objHas(fn, "upvalues") && fn.upvalues != nil && len(fn.upvalues) > 0) {
+    var uvParts = [];
+    for (var i = 0; i < len(fn.upvalues); i += 1) {
+      var uv = fn.upvalues[i];
+      uvParts[len(uvParts)] = "{\"isLocal\": " + jsonStringify(uv.isLocal) + ", \"index\": " + jsonStringify(uv.index) + "}";
+    }
+    fields[len(fields)] = "\"upvalues\": [" + arrayJoin(uvParts, ", ") + "]";
+  }
+  if (objHas(fn, "selfSlot") && fn.selfSlot != nil) {
+    fields[len(fields)] = "\"selfSlot\": " + jsonStringify(fn.selfSlot);
+  }
+  if (objHas(fn, "localNames") && fn.localNames != nil && len(fn.localNames) > 0) {
+    fields[len(fields)] = "\"localNames\": " + jsonStringify(fn.localNames);
+  }
+  return "{" + arrayJoin(fields, ", ") + "}";
+}
+
+export function serializeBytecodeFile(chunk, source, compilerVersion, emitSourcemap) {
+  var ver = compilerVersion != nil ? compilerVersion : COMPILER_VERSION;
+  var fnStrings = [];
+  for (var i = 0; i < len(chunk.functions); i += 1) {
+    fnStrings[len(fnStrings)] = serializeFunctionEntry(chunk.functions[i]);
+  }
+
+  var lines = [
+    "{",
+    "  \"format\": " + jsonStringify(BYTECODE_FORMAT) + ",",
+    "  \"version\": " + jsonStringify(BYTECODE_VERSION) + ",",
+    "  \"compiler\": " + jsonStringify("pulsarscript " + ver) + ",",
+    "  \"sourceHash\": " + jsonStringify(sourceHash(source)) + ",",
+    "  \"constants\": " + jsonStringify(chunk.constants) + ",",
+    "  \"code\": " + jsonStringify(chunk.code) + ",",
+    "  \"functions\": [" + arrayJoin(fnStrings, ", ") + "]"
+  ];
+
+  if (emitSourcemap) {
+    lines[len(lines) - 1] = lines[len(lines) - 1] + ",";
+    lines[len(lines)] = "  \"lineMap\": " + jsonStringify(chunk.lineMap);
+    if (objHas(chunk, "sources") && chunk.sources != nil && len(chunk.sources) > 1) {
+      lines[len(lines) - 1] = lines[len(lines) - 1] + ",";
+      lines[len(lines)] = "  \"sources\": " + jsonStringify(chunk.sources) + ",";
+      lines[len(lines)] = "  \"fileMap\": " + jsonStringify(chunk.fileMap);
+    }
+  }
+
+  lines[len(lines)] = "}";
+  return arrayJoin(lines, "\n");
+}

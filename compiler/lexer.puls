@@ -1,0 +1,579 @@
+// PulsarScript lexical scanner matching Lexer.ts (SPEC §2).
+
+import { TT, lookupKeyword, makeToken } from "./tokens.puls";
+
+var L_CHARS = [];
+var L_LEN = 0;
+var L_TOKENS = [];
+var L_COMMENTS = [];
+var L_ERRORS = [];
+var L_START = 0;
+var L_CUR = 0;
+var L_LINE = 1;
+var L_LINE_START = 0;
+var L_TEMPLATE_STACK = [];
+var L_FAILED = false;
+var L_FILE = nil;
+
+function isAtEnd() {
+  return L_CUR >= L_LEN;
+}
+
+function advance() {
+  var ch = L_CHARS[L_CUR];
+  L_CUR += 1;
+  return ch;
+}
+
+function peek() {
+  if (L_CUR >= L_LEN) {
+    return "";
+  }
+  return L_CHARS[L_CUR];
+}
+
+function peekNext() {
+  if (L_CUR + 1 >= L_LEN) {
+    return "";
+  }
+  return L_CHARS[L_CUR + 1];
+}
+
+function matchChar(expected) {
+  if (L_CUR >= L_LEN) {
+    return false;
+  }
+  if (L_CHARS[L_CUR] != expected) {
+    return false;
+  }
+  L_CUR += 1;
+  return true;
+}
+
+function isDigit(ch) {
+  return ch != "" && ch >= "0" && ch <= "9";
+}
+
+function isHexDigit(ch) {
+  return ch != "" && ((ch >= "0" && ch <= "9") || (ch >= "a" && ch <= "f") || (ch >= "A" && ch <= "F"));
+}
+
+function isAlpha(ch) {
+  return ch != "" && ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch == "_");
+}
+
+function isAlphaNumeric(ch) {
+  return isAlpha(ch) || isDigit(ch);
+}
+
+function sliceText(fromIdx, toIdx) {
+  return arrayJoin(arraySlice(L_CHARS, fromIdx, toIdx), "");
+}
+
+function makeTokObj(tokType, text, literal, line, col, endLine, endCol, startOff, endOff) {
+  if (L_FILE != nil) {
+    return {
+      type: tokType,
+      lexeme: text,
+      literal: literal,
+      line: line,
+      column: col,
+      endLine: endLine,
+      endColumn: endCol,
+      startOffset: startOff,
+      endOffset: endOff,
+      file: L_FILE
+    };
+  }
+  return makeToken(tokType, text, literal, line, col, endLine, endCol, startOff, endOff);
+}
+
+function makeLexToken(tokType, customLexeme) {
+  var text = customLexeme != nil ? customLexeme : sliceText(L_START, L_CUR);
+  var col = L_START - L_LINE_START + 1;
+  var endCol = L_CUR - L_LINE_START + 1;
+  return makeTokObj(tokType, text, nil, L_LINE, col, L_LINE, endCol, L_START, L_CUR);
+}
+
+function addTok(tokType, literal, customLexeme) {
+  var text = customLexeme != nil ? customLexeme : sliceText(L_START, L_CUR);
+  var col = L_START - L_LINE_START + 1;
+  var endCol = L_CUR - L_LINE_START + 1;
+  L_TOKENS[len(L_TOKENS)] = makeTokObj(tokType, text, literal, L_LINE, col, L_LINE, endCol, L_START, L_CUR);
+}
+
+function lexError(tok, message) {
+  L_FAILED = true;
+  var taggedTok = tok != nil && L_FILE != nil && (!objHas(tok, "file") || tok.file == nil) ? objSet(tok, "file", L_FILE) : tok;
+  var errFile = taggedTok != nil && objHas(taggedTok, "file") ? taggedTok.file : L_FILE;
+  L_ERRORS[len(L_ERRORS)] = {
+    kind: "parse",
+    token: taggedTok,
+    file: errFile,
+    line: taggedTok != nil && taggedTok.line != nil ? taggedTok.line : 0,
+    column: taggedTok != nil && taggedTok.column != nil ? taggedTok.column : 0,
+    message: message
+  };
+}
+
+function readEscape(allowTemplate) {
+  var escCol = (L_CUR - 1) - L_LINE_START + 1;
+  if (isAtEnd()) {
+    lexError(
+      makeToken(TT.STRING, "\\", nil, L_LINE, escCol, L_LINE, escCol, L_CUR - 1, L_CUR),
+      "Unterminated escape sequence."
+    );
+    return "";
+  }
+  var next = advance();
+  if (next == "n") {
+    return "\n";
+  }
+  if (next == "t") {
+    return "\t";
+  }
+  if (next == "r") {
+    return "\r";
+  }
+  if (next == "\\") {
+    return "\\";
+  }
+  if (next == "\"") {
+    return "\"";
+  }
+  if (next == "`") {
+    if (allowTemplate) {
+      return "`";
+    }
+    lexError(
+      makeToken(TT.STRING, "\\`", nil, L_LINE, escCol, L_LINE, escCol, L_CUR - 2, L_CUR),
+      "Unknown escape sequence '\\`'."
+    );
+    return "";
+  }
+  if (next == "$") {
+    if (allowTemplate) {
+      return "$";
+    }
+    lexError(
+      makeToken(TT.STRING, "\\$", nil, L_LINE, escCol, L_LINE, escCol, L_CUR - 2, L_CUR),
+      "Unknown escape sequence '\\$'."
+    );
+    return "";
+  }
+  if (next == "u") {
+    if (peek() != "{") {
+      lexError(
+        makeToken(TT.STRING, "\\u", nil, L_LINE, escCol, L_LINE, escCol, L_CUR - 2, L_CUR),
+        "Invalid Unicode escape; expected \\u{...}."
+      );
+      return "";
+    }
+    advance();
+    var hex = "";
+    while (!isAtEnd() && peek() != "}") {
+      var h = advance();
+      if (!isHexDigit(h)) {
+        lexError(
+          makeToken(TT.STRING, "\\u{" + hex + h, nil, L_LINE, escCol, L_LINE, escCol, L_START, L_CUR),
+          "Invalid hexadecimal digit in Unicode escape."
+        );
+        return "";
+      }
+      hex = hex + h;
+      if (len(hex) > 6) {
+        lexError(
+          makeToken(TT.STRING, "\\u{" + hex, nil, L_LINE, escCol, L_LINE, escCol, L_START, L_CUR),
+          "Unicode escape out of range."
+        );
+        return "";
+      }
+    }
+    if (isAtEnd() || peek() != "}") {
+      lexError(
+        makeToken(TT.STRING, "\\u{" + hex, nil, L_LINE, escCol, L_LINE, escCol, L_START, L_CUR),
+        "Unterminated Unicode escape."
+      );
+      return "";
+    }
+    advance();
+    if (len(hex) == 0) {
+      lexError(
+        makeToken(TT.STRING, "\\u{}", nil, L_LINE, escCol, L_LINE, escCol, L_START, L_CUR),
+        "Empty Unicode escape."
+      );
+      return "";
+    }
+    var cp = parseInt(hex, 16);
+    if (cp == nil || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+      lexError(
+        makeToken(TT.STRING, "\\u{" + hex + "}", nil, L_LINE, escCol, L_LINE, escCol, L_START, L_CUR),
+        "Invalid Unicode code point in escape sequence."
+      );
+      return "";
+    }
+    return fromCharCode(cp);
+  }
+  lexError(
+    makeToken(TT.STRING, "\\" + next, nil, L_LINE, escCol, L_LINE, escCol, L_CUR - 2, L_CUR),
+    "Unknown escape sequence '\\" + next + "'."
+  );
+  return "";
+}
+
+function scanBlockComment() {
+  var startLine = L_LINE;
+  var startCol = L_START - L_LINE_START + 1;
+  while (!isAtEnd()) {
+    if (peek() == "*" && peekNext() == "/") {
+      advance();
+      advance();
+      L_COMMENTS[len(L_COMMENTS)] = {
+        kind: "block",
+        text: sliceText(L_START, L_CUR),
+        line: startLine,
+        endLine: L_LINE,
+        column: startCol,
+        startOffset: L_START,
+        endOffset: L_CUR
+      };
+      return;
+    }
+    if (advance() == "\n") {
+      L_LINE += 1;
+      L_LINE_START = L_CUR;
+    }
+  }
+  lexError(
+    makeToken(TT.EOF, "/*", nil, startLine, startCol, startLine, startCol, L_START, L_CUR),
+    "Unterminated block comment."
+  );
+}
+
+function scanString() {
+  var startLine = L_LINE;
+  var startCol = L_START - L_LINE_START + 1;
+  var parts = [];
+  while (peek() != "\"" && !isAtEnd() && !L_FAILED) {
+    var ch = advance();
+    if (ch == "\n") {
+      L_LINE += 1;
+      L_LINE_START = L_CUR;
+      parts[len(parts)] = "\n";
+    } else if (ch == "\\") {
+      var esc = readEscape(false);
+      if (L_FAILED) {
+        return;
+      }
+      parts[len(parts)] = esc;
+    } else {
+      parts[len(parts)] = ch;
+    }
+  }
+  if (L_FAILED) {
+    return;
+  }
+  if (isAtEnd()) {
+    lexError(
+      makeToken(TT.STRING, "\"", nil, startLine, startCol, startLine, startCol, L_START, L_CUR),
+      "Unterminated string."
+    );
+    return;
+  }
+  advance();
+  var text = sliceText(L_START, L_CUR);
+  var endCol = L_CUR - L_LINE_START + 1;
+  L_TOKENS[len(L_TOKENS)] = makeTokObj(TT.STRING, text, arrayJoin(parts, ""), L_LINE, startCol, L_LINE, endCol, L_START, L_CUR);
+}
+
+function scanTemplateSegment(isHead) {
+  var startLine = L_LINE;
+  var startCol = L_START - L_LINE_START + 1;
+  var parts = [];
+  while (!isAtEnd() && !L_FAILED) {
+    if (peek() == "`") {
+      advance();
+      var text = sliceText(L_START, L_CUR);
+      var endCol = L_CUR - L_LINE_START + 1;
+      var tType = isHead ? TT.TEMPLATE_STRING : TT.TEMPLATE_TAIL;
+      L_TOKENS[len(L_TOKENS)] = makeTokObj(tType, text, arrayJoin(parts, ""), L_LINE, startCol, L_LINE, endCol, L_START, L_CUR);
+      return;
+    }
+    if (peek() == "$" && peekNext() == "{") {
+      advance();
+      advance();
+      L_TEMPLATE_STACK[len(L_TEMPLATE_STACK)] = 0;
+      var text2 = sliceText(L_START, L_CUR);
+      var endCol2 = L_CUR - L_LINE_START + 1;
+      var tType2 = isHead ? TT.TEMPLATE_HEAD : TT.TEMPLATE_MIDDLE;
+      L_TOKENS[len(L_TOKENS)] = makeTokObj(tType2, text2, arrayJoin(parts, ""), L_LINE, startCol, L_LINE, endCol2, L_START, L_CUR);
+      return;
+    }
+    var ch = advance();
+    if (ch == "\n") {
+      L_LINE += 1;
+      L_LINE_START = L_CUR;
+      parts[len(parts)] = "\n";
+    } else if (ch == "\\") {
+      var esc = readEscape(true);
+      if (L_FAILED) {
+        return;
+      }
+      parts[len(parts)] = esc;
+    } else {
+      parts[len(parts)] = ch;
+    }
+  }
+  if (L_FAILED) {
+    return;
+  }
+  lexError(
+    makeToken(TT.TEMPLATE_STRING, "`", nil, startLine, startCol, startLine, startCol, L_START, L_CUR),
+    "Unterminated template literal."
+  );
+}
+
+function scanNumber(firstChar) {
+  if (firstChar == "0" && (peek() == "x" || peek() == "X")) {
+    advance();
+    if (!isHexDigit(peek())) {
+      lexError(makeLexToken(TT.NUMBER, nil), "Invalid hex literal.");
+      return;
+    }
+    while (isHexDigit(peek())) {
+      advance();
+    }
+    var hexText = sliceText(L_START, L_CUR);
+    var hexBody = arrayJoin(arraySlice(L_CHARS, L_START + 2, L_CUR), "");
+    addTok(TT.NUMBER, parseInt(hexBody, 16), hexText);
+    return;
+  }
+
+  while (isDigit(peek())) {
+    advance();
+  }
+  if (peek() == "." && isDigit(peekNext())) {
+    advance();
+    while (isDigit(peek())) {
+      advance();
+    }
+  }
+  if (peek() == "e" || peek() == "E") {
+    advance();
+    if (peek() == "+" || peek() == "-") {
+      advance();
+    }
+    if (!isDigit(peek())) {
+      lexError(makeLexToken(TT.NUMBER, nil), "Invalid exponent in number literal.");
+      return;
+    }
+    while (isDigit(peek())) {
+      advance();
+    }
+  }
+  var numText = sliceText(L_START, L_CUR);
+  addTok(TT.NUMBER, parseFloat(numText), numText);
+}
+
+function scanIdentifier() {
+  while (isAlphaNumeric(peek())) {
+    advance();
+  }
+  var text = sliceText(L_START, L_CUR);
+  var kw = lookupKeyword(text);
+  addTok(kw != nil ? kw : TT.IDENTIFIER, nil, text);
+}
+
+function scanToken() {
+  var c = advance();
+  if (c == "(") {
+    addTok(TT.LEFT_PAREN, nil, "(");
+  } else if (c == ")") {
+    addTok(TT.RIGHT_PAREN, nil, ")");
+  } else if (c == "{") {
+    if (len(L_TEMPLATE_STACK) > 0) {
+      var topIdx = len(L_TEMPLATE_STACK) - 1;
+      L_TEMPLATE_STACK[topIdx] = L_TEMPLATE_STACK[topIdx] + 1;
+    }
+    addTok(TT.LEFT_BRACE, nil, "{");
+  } else if (c == "}") {
+    if (len(L_TEMPLATE_STACK) > 0) {
+      var topIdx2 = len(L_TEMPLATE_STACK) - 1;
+      var depth = L_TEMPLATE_STACK[topIdx2];
+      if (depth == 0) {
+        L_TEMPLATE_STACK = arraySlice(L_TEMPLATE_STACK, 0, topIdx2);
+        scanTemplateSegment(false);
+        return;
+      }
+      L_TEMPLATE_STACK[topIdx2] = depth - 1;
+    }
+    addTok(TT.RIGHT_BRACE, nil, "}");
+  } else if (c == "[") {
+    addTok(TT.LEFT_BRACKET, nil, "[");
+  } else if (c == "]") {
+    addTok(TT.RIGHT_BRACKET, nil, "]");
+  } else if (c == ",") {
+    addTok(TT.COMMA, nil, ",");
+  } else if (c == ":") {
+    addTok(TT.COLON, nil, ":");
+  } else if (c == ";") {
+    addTok(TT.SEMICOLON, nil, ";");
+  } else if (c == "?") {
+    addTok(TT.QUESTION, nil, "?");
+  } else if (c == "@") {
+    addTok(TT.AT, nil, "@");
+  } else if (c == ".") {
+    if (peek() == "." && peekNext() == ".") {
+      advance();
+      advance();
+      addTok(TT.DOT_DOT_DOT, nil, "...");
+    } else {
+      addTok(TT.DOT, nil, ".");
+    }
+  } else if (c == "+") {
+    if (matchChar("=")) {
+      addTok(TT.PLUS_EQUAL, nil, "+=");
+    } else {
+      addTok(TT.PLUS, nil, "+");
+    }
+  } else if (c == "-") {
+    if (matchChar("=")) {
+      addTok(TT.MINUS_EQUAL, nil, "-=");
+    } else {
+      addTok(TT.MINUS, nil, "-");
+    }
+  } else if (c == "*") {
+    if (matchChar("=")) {
+      addTok(TT.STAR_EQUAL, nil, "*=");
+    } else {
+      addTok(TT.STAR, nil, "*");
+    }
+  } else if (c == "%") {
+    if (matchChar("=")) {
+      addTok(TT.PERCENT_EQUAL, nil, "%=");
+    } else {
+      addTok(TT.PERCENT, nil, "%");
+    }
+  } else if (c == "/") {
+    if (matchChar("=")) {
+      addTok(TT.SLASH_EQUAL, nil, "/=");
+    } else if (matchChar("/")) {
+      var startCol = L_START - L_LINE_START + 1;
+      while (peek() != "\n" && !isAtEnd()) {
+        advance();
+      }
+      L_COMMENTS[len(L_COMMENTS)] = {
+        kind: "line",
+        text: sliceText(L_START, L_CUR),
+        line: L_LINE,
+        endLine: L_LINE,
+        column: startCol,
+        startOffset: L_START,
+        endOffset: L_CUR
+      };
+    } else if (matchChar("*")) {
+      scanBlockComment();
+    } else {
+      addTok(TT.SLASH, nil, "/");
+    }
+  } else if (c == "=") {
+    if (matchChar("=")) {
+      addTok(TT.EQUAL_EQUAL, nil, "==");
+    } else {
+      addTok(TT.EQUAL, nil, "=");
+    }
+  } else if (c == "!") {
+    if (matchChar("=")) {
+      addTok(TT.BANG_EQUAL, nil, "!=");
+    } else {
+      addTok(TT.BANG, nil, "!");
+    }
+  } else if (c == "<") {
+    if (matchChar("=")) {
+      addTok(TT.LESS_EQUAL, nil, "<=");
+    } else {
+      addTok(TT.LESS, nil, "<");
+    }
+  } else if (c == ">") {
+    if (matchChar("=")) {
+      addTok(TT.GREATER_EQUAL, nil, ">=");
+    } else {
+      addTok(TT.GREATER, nil, ">");
+    }
+  } else if (c == "&") {
+    if (matchChar("&")) {
+      addTok(TT.AND, nil, "&&");
+    } else {
+      lexError(makeLexToken(TT.EOF, c), "Unexpected character '" + c + "'.");
+    }
+  } else if (c == "|") {
+    if (matchChar("|")) {
+      addTok(TT.OR, nil, "||");
+    } else {
+      lexError(makeLexToken(TT.EOF, c), "Unexpected character '" + c + "'.");
+    }
+  } else if (c == " " || c == "\r" || c == "\t") {
+    // skip whitespace
+  } else if (c == "\n") {
+    L_LINE += 1;
+    L_LINE_START = L_CUR;
+  } else if (c == "\"") {
+    scanString();
+  } else if (c == "`") {
+    scanTemplateSegment(true);
+  } else if (c == "'") {
+    lexError(
+      makeLexToken(TT.EOF, c),
+      "Unexpected character '''. PulsarScript strings use double quotes (\"...\") or backticks (`...`)."
+    );
+  } else if (isDigit(c)) {
+    scanNumber(c);
+  } else if (isAlpha(c)) {
+    scanIdentifier();
+  } else {
+    lexError(makeLexToken(TT.EOF, c), "Unexpected character '" + c + "'.");
+  }
+}
+
+export function tokenizeWithFile(source, file) {
+  L_CHARS = split(source, "");
+  L_LEN = len(L_CHARS);
+  L_TOKENS = [];
+  L_COMMENTS = [];
+  L_ERRORS = [];
+  L_START = 0;
+  L_CUR = 0;
+  L_LINE = 1;
+  L_LINE_START = 0;
+  L_TEMPLATE_STACK = [];
+  L_FAILED = false;
+  L_FILE = file != nil && file != "" ? file : nil;
+
+  while (!isAtEnd() && !L_FAILED) {
+    L_START = L_CUR;
+    scanToken();
+  }
+
+  if (!L_FAILED) {
+    var col = L_CUR - L_LINE_START + 1;
+    L_TOKENS[len(L_TOKENS)] = makeTokObj(TT.EOF, "", nil, L_LINE, col, L_LINE, col, L_CUR, L_CUR);
+  }
+
+  var outTokens = L_TOKENS;
+  var outComments = L_COMMENTS;
+  var outErrors = L_ERRORS;
+  var outOk = !L_FAILED;
+
+  L_CHARS = [];
+  L_TOKENS = [];
+  L_COMMENTS = [];
+  L_ERRORS = [];
+  L_TEMPLATE_STACK = [];
+  L_FILE = nil;
+
+  return { ok: outOk, tokens: outTokens, comments: outComments, errors: outErrors };
+}
+
+export function tokenize(source) {
+  return tokenizeWithFile(source, nil);
+}

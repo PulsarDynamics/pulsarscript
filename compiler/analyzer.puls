@@ -1,0 +1,748 @@
+// Static semantic analyzer matching SemanticAnalyzer.ts (SPEC §4-§8).
+
+import { TT } from "./tokens.puls";
+import { classifyBuiltinDecorator } from "./ast.puls";
+import { lookupHostFunction, arityError } from "./hostapi.puls";
+
+var A_SCOPES = [];
+var A_IN_FUNCTION = false;
+var A_BLOCK_DEPTH = 0;
+var A_LOOP_DEPTH = 0;
+var A_TOP_VARS = {};
+var A_TOP_CONSTS = {};
+var A_TOP_DEPRECATED = {};
+var A_HOISTED_NAMES = {};
+var A_SKIP_FN_DECL = {};
+var A_REGISTRY = nil;
+var A_ERRORS = [];
+var A_WARNINGS = [];
+var A_FAILED = false;
+
+function displayName(tok) {
+  if (tok == nil) {
+    return "";
+  }
+  if (objHas(tok, "originalLexeme") && tok.originalLexeme != nil) {
+    return tok.originalLexeme;
+  }
+  var lex = tok.lexeme != nil ? tok.lexeme : "";
+  if (startsWith(lex, "__m")) {
+    var dollarIdx = indexOf(lex, "$");
+    if (dollarIdx > 3) {
+      var digits = substr(lex, 3, dollarIdx - 3);
+      var allDigits = len(digits) > 0;
+      for (var i = 0; i < len(digits); i += 1) {
+        var ch = substr(digits, i, 1);
+        if (ch < "0" || ch > "9") {
+          allDigits = false;
+          break;
+        }
+      }
+      if (allDigits) {
+        return substr(lex, dollarIdx + 1, len(lex) - dollarIdx - 1);
+      }
+    }
+  }
+  return lex;
+}
+
+function fnDeclKey(tok) {
+  var ln = tok != nil && tok.line != nil ? string(tok.line) : "0";
+  var col = tok != nil && tok.column != nil ? string(tok.column) : "0";
+  var lex = tok != nil && tok.lexeme != nil ? tok.lexeme : "";
+  return ln + ":" + col + ":" + lex;
+}
+
+function semError(tok, message) {
+  A_FAILED = true;
+  A_ERRORS[len(A_ERRORS)] = {
+    kind: "semantic",
+    token: tok,
+    file: tok != nil && objHas(tok, "file") ? tok.file : nil,
+    line: tok != nil && tok.line != nil ? tok.line : 0,
+    column: tok != nil && tok.column != nil ? tok.column : 0,
+    message: message
+  };
+}
+
+function semWarning(line, column, message) {
+  A_WARNINGS[len(A_WARNINGS)] = { line: line, column: column, message: message };
+}
+
+function makeScope() {
+  return { values: {}, functions: {}, deprecated: {} };
+}
+
+function beginScope() {
+  A_BLOCK_DEPTH += 1;
+  A_SCOPES[len(A_SCOPES)] = makeScope();
+}
+
+function endScope() {
+  A_BLOCK_DEPTH -= 1;
+  A_SCOPES = arraySlice(A_SCOPES, 0, len(A_SCOPES) - 1);
+}
+
+function envExistsInCurrentScope(name) {
+  var sc = A_SCOPES[len(A_SCOPES) - 1];
+  return objHas(sc.values, name) || objHas(sc.functions, name);
+}
+
+function envDefine(nameTok, isConst) {
+  var topIdx = len(A_SCOPES) - 1;
+  var sc = A_SCOPES[topIdx];
+  var vals = sc.values;
+  vals[nameTok.lexeme] = isConst ? "const" : "var";
+  sc.values = vals;
+  A_SCOPES[topIdx] = sc;
+}
+
+function envDefineFunction(nameTok, fnStmt) {
+  var topIdx = len(A_SCOPES) - 1;
+  var sc = A_SCOPES[topIdx];
+  var fns = sc.functions;
+  fns[nameTok.lexeme] = fnStmt;
+  sc.functions = fns;
+  A_SCOPES[topIdx] = sc;
+}
+
+function envDefineDeprecated(nameTok, info) {
+  var topIdx = len(A_SCOPES) - 1;
+  var sc = A_SCOPES[topIdx];
+  var deps = sc.deprecated;
+  deps[nameTok.lexeme] = info;
+  sc.deprecated = deps;
+  A_SCOPES[topIdx] = sc;
+}
+
+function envIsDefined(name) {
+  for (var i = len(A_SCOPES) - 1; i >= 0; i -= 1) {
+    var sc = A_SCOPES[i];
+    if (objHas(sc.values, name) || objHas(sc.functions, name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function envIsConst(name) {
+  for (var i = len(A_SCOPES) - 1; i >= 0; i -= 1) {
+    var sc = A_SCOPES[i];
+    if (objHas(sc.values, name)) {
+      return objGet(sc.values, name) == "const";
+    }
+    if (objHas(sc.functions, name)) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function envIsValue(name) {
+  for (var i = len(A_SCOPES) - 1; i >= 0; i -= 1) {
+    var sc = A_SCOPES[i];
+    if (objHas(sc.values, name)) {
+      return true;
+    }
+    if (objHas(sc.functions, name)) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function envGetFunction(name) {
+  for (var i = len(A_SCOPES) - 1; i >= 0; i -= 1) {
+    var sc = A_SCOPES[i];
+    if (objHas(sc.functions, name)) {
+      return objGet(sc.functions, name);
+    }
+  }
+  return nil;
+}
+
+function envGetDeprecated(name) {
+  for (var i = len(A_SCOPES) - 1; i >= 0; i -= 1) {
+    var sc = A_SCOPES[i];
+    if (objHas(sc.deprecated, name)) {
+      return objGet(sc.deprecated, name);
+    }
+    if (objHas(sc.values, name) || objHas(sc.functions, name)) {
+      return nil;
+    }
+  }
+  return nil;
+}
+
+function isLaterGlobal(name) {
+  return A_IN_FUNCTION && objHas(A_TOP_VARS, name);
+}
+
+function isShadowedName(name) {
+  return envIsDefined(name) || isLaterGlobal(name);
+}
+
+function declareVariable(nameTok, isConst) {
+  if (envExistsInCurrentScope(nameTok.lexeme)) {
+    semError(nameTok, "Variable with this name already declared in this scope.");
+    return;
+  }
+  envDefine(nameTok, isConst);
+}
+
+function declareFunction(nameTok, fnStmt) {
+  if (envExistsInCurrentScope(nameTok.lexeme)) {
+    semError(nameTok, "Variable with this name already declared in this scope.");
+    return;
+  }
+  envDefineFunction(nameTok, fnStmt);
+}
+
+function checkAssignable(nameTok) {
+  var name = nameTok.lexeme;
+  if (!envIsDefined(name) && !isLaterGlobal(name)) {
+    semError(nameTok, "Cannot assign to undefined variable.");
+    return;
+  }
+  var disp = displayName(nameTok);
+  if (envIsConst(name) || (!envIsDefined(name) && objHas(A_TOP_CONSTS, name))) {
+    semError(nameTok, "Cannot assign to constant '" + disp + "'.");
+    return;
+  }
+  if (envGetFunction(name) != nil && !envIsValue(name)) {
+    semError(nameTok, "Cannot assign to function '" + disp + "'.");
+  }
+}
+
+function extractDeprecation(fnStmt) {
+  var decs = fnStmt.decorators;
+  for (var i = 0; i < len(decs); i += 1) {
+    var m = classifyBuiltinDecorator(decs[i], isShadowedName);
+    if (m.kind == "deprecated") {
+      var msg = m.messageExpr != nil && m.messageExpr.kind == "Literal" && typeOf(m.messageExpr.value) == "string" ? m.messageExpr.value : "";
+      var disp = fnStmt.originalName != nil ? fnStmt.originalName : fnStmt.name.lexeme;
+      return { displayName: disp, message: msg };
+    }
+  }
+  return nil;
+}
+
+function statementTerminates(stmt) {
+  var k = stmt.kind;
+  if (k == "ReturnStmt" || k == "BreakStmt") {
+    return true;
+  }
+  if (k == "BlockStmt") {
+    for (var i = 0; i < len(stmt.statements); i += 1) {
+      if (statementTerminates(stmt.statements[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (k == "IfStmt") {
+    return stmt.elseBranch != nil && statementTerminates(stmt.thenBranch) && statementTerminates(stmt.elseBranch);
+  }
+  if (k == "TryCatchStmt") {
+    var tryTerm = false;
+    for (var ti = 0; ti < len(stmt.tryBlock); ti += 1) {
+      if (statementTerminates(stmt.tryBlock[ti])) {
+        tryTerm = true;
+        break;
+      }
+    }
+    if (!tryTerm) {
+      return false;
+    }
+    for (var ci = 0; ci < len(stmt.catchBlock); ci += 1) {
+      if (statementTerminates(stmt.catchBlock[ci])) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return false;
+}
+
+function statementToken(stmt) {
+  var line = objHas(stmt, "line") && stmt.line != nil ? stmt.line : 0;
+  var file = objHas(stmt, "file") ? stmt.file : nil;
+  var k = stmt.kind;
+  if (k == "VarStmt" || k == "FunctionStmt") {
+    return stmt.name;
+  }
+  if (k == "ReturnStmt" || k == "BreakStmt") {
+    return stmt.keyword;
+  }
+  if (k == "ForOfStmt") {
+    return stmt.name;
+  }
+  if (k == "PrintStmt") {
+    return { type: TT.PRINT, lexeme: "print", literal: nil, line: line, file: file };
+  }
+  if (k == "IfStmt") {
+    return { type: TT.IF, lexeme: "if", literal: nil, line: line, file: file };
+  }
+  if (k == "WhileStmt") {
+    return { type: TT.WHILE, lexeme: "while", literal: nil, line: line, file: file };
+  }
+  if (k == "ForStmt") {
+    return { type: TT.FOR, lexeme: "for", literal: nil, line: line, file: file };
+  }
+  if (k == "TryCatchStmt") {
+    return { type: TT.TRY, lexeme: "try", literal: nil, line: line, file: file };
+  }
+  if (k == "BlockStmt") {
+    return len(stmt.statements) > 0 ? statementToken(stmt.statements[0]) : { type: TT.LEFT_BRACE, lexeme: "{", literal: nil, line: line, file: file };
+  }
+  if (k == "ExpressionStmt") {
+    var ex = stmt.expression;
+    if (ex != nil) {
+      if (objHas(ex, "name") && ex.name != nil) {
+        return ex.name;
+      }
+      if (objHas(ex, "operator") && ex.operator != nil) {
+        return ex.operator;
+      }
+      if (objHas(ex, "paren") && ex.paren != nil) {
+        return ex.paren;
+      }
+      if (objHas(ex, "equals") && ex.equals != nil) {
+        return ex.equals;
+      }
+      if (objHas(ex, "token") && ex.token != nil) {
+        return ex.token;
+      }
+      if (objHas(ex, "keyword") && ex.keyword != nil) {
+        return ex.keyword;
+      }
+    }
+  }
+  return { type: TT.SEMICOLON, lexeme: "", literal: nil, line: line, file: file };
+}
+
+function analyzeExpr(expr, allowSetIndex) {
+  if (expr == nil) {
+    return;
+  }
+  var k = expr.kind;
+  if (k == "Literal" || k == "ErrorExpr") {
+    return;
+  }
+  if (k == "Variable") {
+    if (!envIsDefined(expr.name.lexeme) && !isLaterGlobal(expr.name.lexeme)) {
+      semError(expr.name, "Variable is not defined.");
+    }
+    return;
+  }
+  if (k == "Assign") {
+    analyzeExpr(expr.value, false);
+    checkAssignable(expr.name);
+    return;
+  }
+  if (k == "IndexExpr") {
+    analyzeExpr(expr.object, false);
+    analyzeExpr(expr.index, false);
+    return;
+  }
+  if (k == "SetIndex") {
+    if (!allowSetIndex) {
+      semError(expr.equals, "Assignment to an element or property must be a statement of its own.");
+    }
+    var cur = expr.target;
+    while (cur != nil && cur.kind == "IndexExpr") {
+      cur = cur.object;
+    }
+    if (cur == nil || cur.kind != "Variable") {
+      semError(expr.equals, "Invalid assignment target: it must start with a variable.");
+    } else {
+      checkAssignable(cur.name);
+    }
+    analyzeExpr(expr.target, false);
+    analyzeExpr(expr.value, false);
+    return;
+  }
+  if (k == "Binary") {
+    analyzeExpr(expr.left, false);
+    analyzeExpr(expr.right, false);
+    return;
+  }
+  if (k == "Unary") {
+    analyzeExpr(expr.right, false);
+    return;
+  }
+  if (k == "Grouping") {
+    analyzeExpr(expr.expression, false);
+    return;
+  }
+  if (k == "TernaryExpr") {
+    analyzeExpr(expr.condition, false);
+    analyzeExpr(expr.thenBranch, false);
+    analyzeExpr(expr.elseBranch, false);
+    return;
+  }
+  if (k == "TemplateLiteralExpr") {
+    for (var ti = 0; ti < len(expr.parts); ti += 1) {
+      analyzeExpr(expr.parts[ti], false);
+    }
+    return;
+  }
+  if (k == "ArrayExpr") {
+    for (var ai = 0; ai < len(expr.elements); ai += 1) {
+      analyzeExpr(expr.elements[ai], false);
+    }
+    return;
+  }
+  if (k == "ObjectExpr") {
+    for (var oi = 0; oi < len(expr.properties); oi += 1) {
+      analyzeExpr(expr.properties[oi].value, false);
+    }
+    return;
+  }
+  if (k == "Call") {
+    for (var ci = 0; ci < len(expr.arguments); ci += 1) {
+      analyzeExpr(expr.arguments[ci], false);
+    }
+    if (expr.callee.kind != "Variable") {
+      analyzeExpr(expr.callee, false);
+      return;
+    }
+    var nameTok = expr.callee.name;
+    var name = nameTok.lexeme;
+    var funcDecl = envIsValue(name) ? nil : envGetFunction(name);
+    if (funcDecl != nil) {
+      var argCount = len(expr.arguments);
+      var paramCount = len(funcDecl.params);
+      if (funcDecl.restParam != nil) {
+        if (argCount < paramCount) {
+          semError(
+            expr.paren,
+            "Expected at least " + string(paramCount) + " arguments but got " + string(argCount) + "."
+          );
+        }
+      } else if (argCount != paramCount) {
+        semError(
+          expr.paren,
+          "Expected " + string(paramCount) + " arguments but got " + string(argCount) + "."
+        );
+      }
+      return;
+    }
+    if (envIsDefined(name) || isLaterGlobal(name)) {
+      var dep = envGetDeprecated(name);
+      if (dep == nil && isLaterGlobal(name) && objHas(A_TOP_DEPRECATED, name)) {
+        dep = objGet(A_TOP_DEPRECATED, name);
+      }
+      if (dep != nil) {
+        var warnMsg = dep.message != "" ? dep.displayName + " is deprecated: " + dep.message : dep.displayName + " is deprecated.";
+        semWarning(nameTok.line, nameTok.column, warnMsg);
+      }
+      return;
+    }
+    var host = A_REGISTRY != nil ? lookupHostFunction(A_REGISTRY, name) : nil;
+    if (host == nil) {
+      semError(nameTok, "Unknown function '" + displayName(nameTok) + "'.");
+      return;
+    }
+    var errMsg = arityError(host, len(expr.arguments));
+    if (errMsg != nil) {
+      semError(expr.paren, errMsg);
+      return;
+    }
+    if (host.deprecated != nil && host.deprecated != "") {
+      semWarning(nameTok.line, nameTok.column, host.name + " is deprecated: " + host.deprecated);
+    }
+    return;
+  }
+  if (k == "FunctionExpr") {
+    var hasOuterSelf = expr.name != nil;
+    if (hasOuterSelf) {
+      beginScope();
+      declareVariable(expr.name, true);
+    }
+    beginScope();
+    for (var pi = 0; pi < len(expr.params); pi += 1) {
+      declareVariable(expr.params[pi], false);
+    }
+    if (expr.restParam != nil) {
+      declareVariable(expr.restParam, false);
+    }
+    var enclosingFn = A_IN_FUNCTION;
+    var enclosingLoops = A_LOOP_DEPTH;
+    A_IN_FUNCTION = true;
+    A_LOOP_DEPTH = 0;
+    analyzeStatements(expr.body);
+    A_IN_FUNCTION = enclosingFn;
+    A_LOOP_DEPTH = enclosingLoops;
+    endScope();
+    if (hasOuterSelf) {
+      endScope();
+    }
+  }
+}
+
+function analyzeStatements(stmts) {
+  var terminated = false;
+  for (var i = 0; i < len(stmts); i += 1) {
+    var st = stmts[i];
+    if (terminated) {
+      semError(statementToken(st), "Unreachable code.");
+      return;
+    }
+    analyzeStmt(st);
+    if (statementTerminates(st)) {
+      terminated = true;
+    }
+  }
+}
+
+function analyzeStmt(stmt) {
+  if (stmt == nil) {
+    return;
+  }
+  var k = stmt.kind;
+  if (k == "BlockStmt") {
+    beginScope();
+    analyzeStatements(stmt.statements);
+    endScope();
+    return;
+  }
+  if (k == "VarStmt") {
+    if (stmt.initializer != nil) {
+      analyzeExpr(stmt.initializer, false);
+    }
+    declareVariable(stmt.name, stmt.isConst);
+    return;
+  }
+  if (k == "BreakStmt") {
+    if (A_LOOP_DEPTH == 0) {
+      semError(stmt.keyword, "'" + stmt.keyword.lexeme + "' must be inside a loop.");
+    }
+    return;
+  }
+  if (k == "ForOfStmt") {
+    analyzeExpr(stmt.iterable, false);
+    beginScope();
+    declareVariable(stmt.name, stmt.isConst);
+    A_LOOP_DEPTH += 1;
+    analyzeStmt(stmt.body);
+    A_LOOP_DEPTH -= 1;
+    endScope();
+    return;
+  }
+  if (k == "FunctionStmt") {
+    var depInfo = nil;
+    var decs = stmt.decorators;
+    for (var di = 0; di < len(decs); di += 1) {
+      var dec = decs[di];
+      var m = classifyBuiltinDecorator(dec, isShadowedName);
+      if (m.kind == "handler") {
+        if (len(m.args) > 1) {
+          semError(dec.at, "@handler accepts at most 1 argument (name).");
+        }
+        if (m.nameExpr != nil) {
+          analyzeExpr(m.nameExpr, false);
+        }
+      } else if (m.kind == "on") {
+        if (len(m.args) != 1 || m.eventExpr == nil) {
+          semError(dec.at, "@on requires exactly 1 argument (event name).");
+        } else {
+          analyzeExpr(m.eventExpr, false);
+        }
+      } else if (m.kind == "deprecated") {
+        if (len(m.args) > 1) {
+          semError(dec.at, "@deprecated accepts at most 1 argument (message).");
+        }
+        if (m.messageExpr != nil) {
+          analyzeExpr(m.messageExpr, false);
+        }
+        var dMsg = m.messageExpr != nil && m.messageExpr.kind == "Literal" && typeOf(m.messageExpr.value) == "string" ? m.messageExpr.value : "";
+        var dDisp = stmt.originalName != nil ? stmt.originalName : stmt.name.lexeme;
+        depInfo = { displayName: dDisp, message: dMsg };
+      } else {
+        analyzeExpr(m.expr, false);
+      }
+    }
+
+    var skipKey = fnDeclKey(stmt.name);
+    if (objHas(A_SKIP_FN_DECL, skipKey)) {
+      // Already reported duplicate declaration during hoisting; still check body.
+    } else if (len(decs) > 0) {
+      declareVariable(stmt.name, true);
+      if (depInfo != nil) {
+        envDefineDeprecated(stmt.name, depInfo);
+      }
+    } else if (!(!A_IN_FUNCTION && A_BLOCK_DEPTH == 0 && objHas(A_HOISTED_NAMES, stmt.name.lexeme))) {
+      declareFunction(stmt.name, stmt);
+    }
+
+    beginScope();
+    for (var pi = 0; pi < len(stmt.params); pi += 1) {
+      declareVariable(stmt.params[pi], false);
+    }
+    if (stmt.restParam != nil) {
+      declareVariable(stmt.restParam, false);
+    }
+    var enclosingFn = A_IN_FUNCTION;
+    var enclosingLoops = A_LOOP_DEPTH;
+    A_IN_FUNCTION = true;
+    A_LOOP_DEPTH = 0;
+    analyzeStatements(stmt.body);
+    A_IN_FUNCTION = enclosingFn;
+    A_LOOP_DEPTH = enclosingLoops;
+    endScope();
+    return;
+  }
+  if (k == "ExpressionStmt") {
+    analyzeExpr(stmt.expression, true);
+    return;
+  }
+  if (k == "IfStmt") {
+    analyzeExpr(stmt.condition, false);
+    analyzeStmt(stmt.thenBranch);
+    if (stmt.elseBranch != nil) {
+      analyzeStmt(stmt.elseBranch);
+    }
+    return;
+  }
+  if (k == "PrintStmt") {
+    analyzeExpr(stmt.expression, false);
+    return;
+  }
+  if (k == "ReturnStmt") {
+    if (!A_IN_FUNCTION) {
+      semError(stmt.keyword, "Cannot return from top-level code.");
+    }
+    if (stmt.value != nil) {
+      analyzeExpr(stmt.value, false);
+    }
+    return;
+  }
+  if (k == "WhileStmt") {
+    analyzeExpr(stmt.condition, false);
+    A_LOOP_DEPTH += 1;
+    analyzeStmt(stmt.body);
+    A_LOOP_DEPTH -= 1;
+    return;
+  }
+  if (k == "ForStmt") {
+    beginScope();
+    if (stmt.initializer != nil) {
+      analyzeStmt(stmt.initializer);
+    }
+    if (stmt.condition != nil) {
+      analyzeExpr(stmt.condition, false);
+    }
+    if (stmt.increment != nil) {
+      analyzeExpr(stmt.increment, true);
+    }
+    A_LOOP_DEPTH += 1;
+    analyzeStmt(stmt.body);
+    A_LOOP_DEPTH -= 1;
+    endScope();
+    return;
+  }
+  if (k == "TryCatchStmt") {
+    beginScope();
+    analyzeStatements(stmt.tryBlock);
+    endScope();
+    beginScope();
+    if (stmt.catchParam != nil) {
+      var catchTok = objHas(stmt, "catchParamToken") && stmt.catchParamToken != nil ? stmt.catchParamToken : {
+        type: TT.IDENTIFIER,
+        lexeme: stmt.catchParam,
+        literal: nil,
+        line: objHas(stmt, "catchLine") && stmt.catchLine != nil ? stmt.catchLine : 0,
+        file: objHas(stmt, "file") ? stmt.file : nil
+      };
+      declareVariable(catchTok, false);
+    }
+    analyzeStatements(stmt.catchBlock);
+    endScope();
+    return;
+  }
+  if (k == "ImportStmt") {
+    semError(stmt.keyword, "Imports must be resolved by the module linker before compilation.");
+    return;
+  }
+  if (k == "ExportStmt") {
+    if (A_IN_FUNCTION || A_BLOCK_DEPTH > 0) {
+      semError(stmt.keyword, "'export' is only allowed at the top level.");
+      return;
+    }
+    if (stmt.declaration != nil) {
+      analyzeStmt(stmt.declaration);
+    }
+    if (stmt.specifiers != nil) {
+      for (var xi = 0; xi < len(stmt.specifiers); xi += 1) {
+        var sp = stmt.specifiers[xi];
+        if (!envIsDefined(sp.local.lexeme)) {
+          semError(sp.local, "Undefined exported symbol '" + displayName(sp.local) + "'.");
+        }
+      }
+    }
+  }
+}
+
+export function analyzeProgram(statements, hostRegistry) {
+  A_SCOPES = [makeScope()];
+  A_IN_FUNCTION = false;
+  A_BLOCK_DEPTH = 0;
+  A_LOOP_DEPTH = 0;
+  A_TOP_VARS = {};
+  A_TOP_CONSTS = {};
+  A_TOP_DEPRECATED = {};
+  A_HOISTED_NAMES = {};
+  A_SKIP_FN_DECL = {};
+  A_REGISTRY = hostRegistry;
+  A_ERRORS = [];
+  A_WARNINGS = [];
+  A_FAILED = false;
+
+  for (var i = 0; i < len(statements); i += 1) {
+    var raw = statements[i];
+    var st = raw.kind == "ExportStmt" && raw.declaration != nil ? raw.declaration : raw;
+    if (st.kind == "VarStmt") {
+      A_TOP_VARS[st.name.lexeme] = true;
+      if (st.isConst) {
+        A_TOP_CONSTS[st.name.lexeme] = true;
+      }
+    } else if (st.kind == "FunctionStmt") {
+      var fnName = st.name.lexeme;
+      if (objHas(A_TOP_VARS, fnName) || envExistsInCurrentScope(fnName)) {
+        semError(st.name, "Variable with this name already declared in this scope.");
+        A_SKIP_FN_DECL[fnDeclKey(st.name)] = true;
+        continue;
+      }
+      if (len(st.decorators) > 0) {
+        A_TOP_VARS[fnName] = true;
+        A_TOP_CONSTS[fnName] = true;
+        var dep = extractDeprecation(st);
+        if (dep != nil) {
+          A_TOP_DEPRECATED[fnName] = dep;
+        }
+      } else {
+        declareFunction(st.name, st);
+        A_HOISTED_NAMES[fnName] = true;
+      }
+    }
+  }
+
+  analyzeStatements(statements);
+
+  var outErrors = A_ERRORS;
+  var outWarnings = A_WARNINGS;
+  var outOk = !A_FAILED;
+
+  A_SCOPES = [];
+  A_TOP_VARS = {};
+  A_TOP_CONSTS = {};
+  A_TOP_DEPRECATED = {};
+  A_HOISTED_NAMES = {};
+  A_SKIP_FN_DECL = {};
+  A_REGISTRY = nil;
+  A_ERRORS = [];
+  A_WARNINGS = [];
+
+  return { ok: outOk, errors: outErrors, warnings: outWarnings };
+}

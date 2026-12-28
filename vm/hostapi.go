@@ -13,6 +13,11 @@ import (
 //go:embed hostapi.json
 var hostAPIJSON []byte
 
+// HostAPIJSON returns the embedded raw vm/hostapi.json registry document.
+func HostAPIJSON() string {
+	return string(hostAPIJSON)
+}
+
 // HostParam is one parameter of a registry entry.
 type HostParam struct {
 	Name     string `json:"name"`

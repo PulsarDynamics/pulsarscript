@@ -431,10 +431,12 @@ export function compileAndRun(source: string, opts: RunOptions = {}): RunResult 
 
     if (err instanceof ParseError) {
       stage = "parse";
-      msg = reporter.formatError(err.token, err.message, "Parse").trim();
+      const list = err.errors && err.errors.length > 0 ? err.errors : [err];
+      msg = list.map((e) => reporter.formatError(e.token, e.message, "Parse").trim()).join("\n\n");
     } else if (err instanceof SemanticError) {
       stage = "semantic";
-      msg = reporter.formatError(err.token, err.message, "Semantic").trim();
+      const list = err.errors && err.errors.length > 0 ? err.errors : [err];
+      msg = list.map((e) => reporter.formatError(e.token, e.message, "Semantic").trim()).join("\n\n");
     } else if (err instanceof MemoryLimitError) {
       stage = "memory";
       msg = reporter.formatError(err.token, err.message, "Runtime").trim();
@@ -555,11 +557,13 @@ export function compileForWasm(source: string): WasmCompileResult {
     if (err instanceof ParseError) {
       stage = "parse";
       errorLine = err.token?.line ?? null;
-      msg = reporter.formatError(err.token, err.message, "Parse").trim();
+      const list = err.errors && err.errors.length > 0 ? err.errors : [err];
+      msg = list.map((e) => reporter.formatError(e.token, e.message, "Parse").trim()).join("\n\n");
     } else if (err instanceof SemanticError) {
       stage = "semantic";
       errorLine = err.token?.line ?? null;
-      msg = reporter.formatError(err.token, err.message, "Semantic").trim();
+      const list = err.errors && err.errors.length > 0 ? err.errors : [err];
+      msg = list.map((e) => reporter.formatError(e.token, e.message, "Semantic").trim()).join("\n\n");
     }
     return {
       ok: false,

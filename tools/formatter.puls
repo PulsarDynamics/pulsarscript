@@ -1,0 +1,894 @@
+// Canonical single-style PulsarScript formatter matching tools/formatter.ts (DX-01).
+
+import { parseSourceWithFile } from "../compiler/parser.puls";
+import { KEYWORDS, formatError } from "../compiler/tokens.puls";
+
+const MAX_OFF = 1000000000;
+const HEX_DIGITS = "0123456789abcdef";
+
+const PRECEDENCE = {
+  "||": 1,
+  "&&": 2,
+  "==": 3,
+  "!=": 3,
+  "<": 4,
+  "<=": 4,
+  ">": 4,
+  ">=": 4,
+  "+": 5,
+  "-": 5,
+  "*": 6,
+  "/": 6,
+  "%": 6
+};
+
+var FMT_COMMENTS = [];
+var FMT_COMMENT_IDX = 0;
+
+function isAsciiLetter(ch) {
+  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch == "_";
+}
+
+function isAsciiDigit(ch) {
+  return ch >= "0" && ch <= "9";
+}
+
+function isValidBareIdentifier(name) {
+  if (typeOf(name) != "string" || len(name) == 0) {
+    return false;
+  }
+  if (objHas(KEYWORDS, name)) {
+    return false;
+  }
+  var chars = split(name, "");
+  if (!isAsciiLetter(chars[0])) {
+    return false;
+  }
+  for (var i = 1; i < len(chars); i += 1) {
+    var ch = chars[i];
+    if (!isAsciiLetter(ch) && !isAsciiDigit(ch)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function toHexLower(n) {
+  if (n == 0) {
+    return "0";
+  }
+  var v = floor(n);
+  var parts = [];
+  while (v > 0) {
+    var rem = v % 16;
+    parts[len(parts)] = substr(HEX_DIGITS, rem, 1);
+    v = floor(v / 16);
+  }
+  var out = [];
+  for (var i = len(parts) - 1; i >= 0; i -= 1) {
+    out[len(out)] = parts[i];
+  }
+  return arrayJoin(out, "");
+}
+
+function escapeDoubleQuoted(s) {
+  var chars = split(s, "");
+  var out = ["\""];
+  for (var i = 0; i < len(chars); i += 1) {
+    var ch = chars[i];
+    var cp = charCodeAt(ch, 0);
+    if (ch == "\"") {
+      out[len(out)] = "\\\"";
+    } else if (ch == "\\") {
+      out[len(out)] = "\\\\";
+    } else if (ch == "\n") {
+      out[len(out)] = "\\n";
+    } else if (ch == "\r") {
+      out[len(out)] = "\\r";
+    } else if (ch == "\t") {
+      out[len(out)] = "\\t";
+    } else if (cp != nil && (cp < 0x20 || cp == 0x7f || (cp >= 0xd800 && cp <= 0xdfff))) {
+      out[len(out)] = "\\u{" + toHexLower(cp) + "}";
+    } else {
+      out[len(out)] = ch;
+    }
+  }
+  out[len(out)] = "\"";
+  return arrayJoin(out, "");
+}
+
+function escapeTemplateContent(s, keepLiteralNewlines) {
+  var chars = split(s, "");
+  var total = len(chars);
+  var out = [];
+  for (var i = 0; i < total; i += 1) {
+    var ch = chars[i];
+    var cp = charCodeAt(ch, 0);
+    if (ch == "`") {
+      out[len(out)] = "\\`";
+    } else if (ch == "\\") {
+      out[len(out)] = "\\\\";
+    } else if (ch == "$" && i + 1 < total && chars[i + 1] == "{") {
+      out[len(out)] = "\\$";
+    } else if (ch == "\n") {
+      out[len(out)] = keepLiteralNewlines ? "\n" : "\\n";
+    } else if (ch == "\r") {
+      out[len(out)] = "\\r";
+    } else if (ch == "\t") {
+      out[len(out)] = "\\t";
+    } else if (cp != nil && (cp < 0x20 || cp == 0x7f || (cp >= 0xd800 && cp <= 0xdfff))) {
+      out[len(out)] = "\\u{" + toHexLower(cp) + "}";
+    } else {
+      out[len(out)] = ch;
+    }
+  }
+  return arrayJoin(out, "");
+}
+
+function trimEndStr(s) {
+  var n = len(s);
+  while (n > 0) {
+    var last = substr(s, n - 1, 1);
+    if (last == " " || last == "\t" || last == "\r") {
+      n -= 1;
+    } else {
+      break;
+    }
+  }
+  if (n == len(s)) {
+    return s;
+  }
+  return substr(s, 0, n);
+}
+
+function concatLines(a, b) {
+  var out = [];
+  for (var ia = 0; ia < len(a); ia += 1) {
+    out[len(out)] = a[ia];
+  }
+  for (var ib = 0; ib < len(b); ib += 1) {
+    out[len(out)] = b[ib];
+  }
+  return out;
+}
+
+function indentStr(depth) {
+  return repeat("  ", depth);
+}
+
+function hasField(obj, key) {
+  return obj != nil && objHas(obj, key) && objGet(obj, key) != nil;
+}
+
+function exprStartLine(e) {
+  if (e == nil) {
+    return 0;
+  }
+  if (hasField(e, "line") && e.line > 0) {
+    return e.line;
+  }
+  var k = e.kind;
+  if (k == "Binary") {
+    return exprStartLine(e.left);
+  }
+  if (k == "Unary") {
+    return e.operator.line;
+  }
+  if (k == "Assign" || k == "Variable") {
+    return e.name.line;
+  }
+  if (k == "Call") {
+    return exprStartLine(e.callee);
+  }
+  if (k == "IndexExpr") {
+    return exprStartLine(e.object);
+  }
+  if (k == "SetIndex") {
+    return exprStartLine(e.target);
+  }
+  if (k == "TernaryExpr") {
+    return exprStartLine(e.condition);
+  }
+  if (k == "Grouping") {
+    return exprStartLine(e.expression);
+  }
+  if (k == "FunctionExpr") {
+    return e.keyword.line;
+  }
+  if (k == "TemplateLiteralExpr") {
+    return e.token.line;
+  }
+  return 0;
+}
+
+function exprEndLine(e) {
+  if (e == nil) {
+    return 0;
+  }
+  var k = e.kind;
+  if ((k == "ArrayExpr" || k == "ObjectExpr" || k == "FunctionExpr") && hasField(e, "endLine")) {
+    return e.endLine;
+  }
+  if (k == "Binary") {
+    var br = exprEndLine(e.right);
+    return br > 0 ? br : exprStartLine(e);
+  }
+  if (k == "Unary") {
+    var ur = exprEndLine(e.right);
+    return ur > 0 ? ur : e.operator.line;
+  }
+  if (k == "Assign") {
+    var ar = exprEndLine(hasField(e, "compoundRhs") ? e.compoundRhs : e.value);
+    return ar > 0 ? ar : e.name.line;
+  }
+  if (k == "SetIndex") {
+    var sr = exprEndLine(e.value);
+    return sr > 0 ? sr : e.equals.line;
+  }
+  if (k == "TernaryExpr") {
+    var tr = exprEndLine(e.elseBranch);
+    return tr > 0 ? tr : e.question.line;
+  }
+  if (k == "Call") {
+    return e.paren.line;
+  }
+  if (k == "IndexExpr") {
+    var ir = exprEndLine(e.index);
+    return ir > 0 ? ir : e.token.line;
+  }
+  if (k == "Grouping") {
+    return exprEndLine(e.expression);
+  }
+  if (k == "TemplateLiteralExpr") {
+    var last = e.parts[len(e.parts) - 1];
+    var lr = exprEndLine(last);
+    return lr > 0 ? lr : e.token.line;
+  }
+  return exprStartLine(e);
+}
+
+function stmtStartOffset(s) {
+  if (hasField(s, "startOffset")) {
+    return s.startOffset;
+  }
+  return MAX_OFF;
+}
+
+function stmtEndOffset(s) {
+  if (hasField(s, "endOffset")) {
+    return s.endOffset;
+  }
+  return 0;
+}
+
+function stmtStartLine(s) {
+  var k = s.kind;
+  if (k == "FunctionStmt" && len(s.decorators) > 0) {
+    return s.decorators[0].at.line;
+  }
+  if (k == "ExportStmt" && s.declaration != nil && s.declaration.kind == "FunctionStmt" && len(s.declaration.decorators) > 0) {
+    return min(s.keyword.line, s.declaration.decorators[0].at.line);
+  }
+  if (hasField(s, "line") && s.line > 0) {
+    return s.line;
+  }
+  if (k == "VarStmt" || k == "FunctionStmt" || k == "ForOfStmt") {
+    return s.name.line;
+  }
+  if (k == "ReturnStmt" || k == "BreakStmt" || k == "ImportStmt" || k == "ExportStmt") {
+    return s.keyword.line;
+  }
+  if (k == "ExpressionStmt" || k == "PrintStmt") {
+    return exprStartLine(s.expression);
+  }
+  return 1;
+}
+
+function stmtEndLine(s) {
+  var k = s.kind;
+  if ((k == "BlockStmt" || k == "FunctionStmt" || k == "TryCatchStmt") && hasField(s, "endLine")) {
+    return s.endLine;
+  }
+  if (k == "ExportStmt" && s.declaration != nil) {
+    return stmtEndLine(s.declaration);
+  }
+  if (k == "IfStmt") {
+    return s.elseBranch != nil ? stmtEndLine(s.elseBranch) : stmtEndLine(s.thenBranch);
+  }
+  if (k == "WhileStmt" || k == "ForStmt" || k == "ForOfStmt") {
+    return stmtEndLine(s.body);
+  }
+  if (hasField(s, "endLine") && s.endLine > 0) {
+    return s.endLine;
+  }
+  if (k == "ExpressionStmt" || k == "PrintStmt") {
+    var er = exprEndLine(s.expression);
+    return er > 0 ? er : stmtStartLine(s);
+  }
+  if (k == "ReturnStmt") {
+    if (s.value != nil) {
+      var rv = exprEndLine(s.value);
+      return rv > 0 ? rv : s.keyword.line;
+    }
+    return s.keyword.line;
+  }
+  if (k == "VarStmt") {
+    if (s.initializer != nil) {
+      var vi = exprEndLine(s.initializer);
+      return vi > 0 ? vi : s.name.line;
+    }
+    return s.name.line;
+  }
+  if (k == "ImportStmt") {
+    return s.source.line;
+  }
+  return stmtStartLine(s);
+}
+
+function peekComment() {
+  if (FMT_COMMENT_IDX >= len(FMT_COMMENTS)) {
+    return nil;
+  }
+  return FMT_COMMENTS[FMT_COMMENT_IDX];
+}
+
+function consumeComment() {
+  var c = FMT_COMMENTS[FMT_COMMENT_IDX];
+  FMT_COMMENT_IDX += 1;
+  return c;
+}
+
+function appendCommentLines(lines, c, depth) {
+  var pad = indentStr(depth);
+  var out = lines;
+  if (c.kind == "line") {
+    out[len(out)] = pad + c.text;
+    return out;
+  }
+  var rawLines = split(c.text, "\n");
+  for (var i = 0; i < len(rawLines); i += 1) {
+    if (i == 0) {
+      out[len(out)] = pad + trimEndStr(rawLines[i]);
+    } else {
+      out[len(out)] = trimEndStr(rawLines[i]);
+    }
+  }
+  return out;
+}
+
+function wrapIfNeeded(e, minPrec, depth) {
+  var s = fmtExpr(e, depth);
+  var k = e.kind;
+  if (k == "Binary") {
+    var op = e.operator.lexeme;
+    var p = objHas(PRECEDENCE, op) ? objGet(PRECEDENCE, op) : 0;
+    if (p < minPrec) {
+      return "(" + s + ")";
+    }
+    return s;
+  }
+  if (k == "TernaryExpr" || k == "Assign" || k == "SetIndex" || k == "FunctionExpr") {
+    return "(" + s + ")";
+  }
+  return s;
+}
+
+function wrapPostfixBase(e, depth) {
+  var s = fmtExpr(e, depth);
+  var k = e.kind;
+  if (k == "Binary" || k == "Unary" || k == "TernaryExpr" || k == "Assign" || k == "SetIndex" || k == "FunctionExpr") {
+    return "(" + s + ")";
+  }
+  return s;
+}
+
+function fmtParamList(params, restParam) {
+  var parts = [];
+  for (var i = 0; i < len(params); i += 1) {
+    parts[len(parts)] = params[i].lexeme;
+  }
+  if (restParam != nil) {
+    parts[len(parts)] = "..." + restParam.lexeme;
+  }
+  return arrayJoin(parts, ", ");
+}
+
+function fmtExpr(e, depth) {
+  var k = e.kind;
+
+  if (k == "Literal") {
+    var val = e.value;
+    if (val == nil) {
+      return "nil";
+    }
+    var t = typeOf(val);
+    if (t == "boolean") {
+      return val ? "true" : "false";
+    }
+    if (t == "number") {
+      if (hasField(e, "raw")) {
+        return e.raw;
+      }
+      if (val == 0 && atan2(val, -1) < 0) {
+        return "-0";
+      }
+      return string(val);
+    }
+    if (t == "string") {
+      if (hasField(e, "isTemplate") && e.isTemplate == true) {
+        var keepNl = hasField(e, "raw") && indexOf(e.raw, "\n") >= 0;
+        return "`" + escapeTemplateContent(val, keepNl) + "`";
+      }
+      return escapeDoubleQuoted(val);
+    }
+    return string(val);
+  }
+
+  if (k == "Variable") {
+    return e.name.lexeme;
+  }
+
+  if (k == "Grouping") {
+    return "(" + fmtExpr(e.expression, depth) + ")";
+  }
+
+  if (k == "Unary") {
+    var inner = e.right;
+    var rhs = fmtExpr(inner, depth);
+    var ik = inner.kind;
+    if (ik == "Binary" || ik == "TernaryExpr" || ik == "Assign" || ik == "SetIndex" || ik == "FunctionExpr") {
+      rhs = "(" + rhs + ")";
+    } else if (e.operator.lexeme == "-" && ik == "Unary" && inner.operator.lexeme == "-") {
+      rhs = "(" + rhs + ")";
+    }
+    return e.operator.lexeme + rhs;
+  }
+
+  if (k == "Binary") {
+    var op = e.operator.lexeme;
+    var p = objHas(PRECEDENCE, op) ? objGet(PRECEDENCE, op) : 0;
+    var leftStr = wrapIfNeeded(e.left, p, depth);
+    var rightStr = wrapIfNeeded(e.right, p + 1, depth);
+    return leftStr + " " + op + " " + rightStr;
+  }
+
+  if (k == "TernaryExpr") {
+    var ck = e.condition.kind;
+    var condStr = ck == "TernaryExpr" || ck == "Assign" || ck == "SetIndex" ? "(" + fmtExpr(e.condition, depth) + ")" : fmtExpr(e.condition, depth);
+    var tk = e.thenBranch.kind;
+    var thenStr = tk == "Assign" || tk == "SetIndex" ? "(" + fmtExpr(e.thenBranch, depth) + ")" : fmtExpr(e.thenBranch, depth);
+    var ek = e.elseBranch.kind;
+    var elseStr = ek == "Assign" || ek == "SetIndex" ? "(" + fmtExpr(e.elseBranch, depth) + ")" : fmtExpr(e.elseBranch, depth);
+    return condStr + " ? " + thenStr + " : " + elseStr;
+  }
+
+  if (k == "Assign") {
+    if (hasField(e, "compoundOp") && hasField(e, "compoundRhs")) {
+      return e.name.lexeme + " " + e.compoundOp + " " + fmtExpr(e.compoundRhs, depth);
+    }
+    return e.name.lexeme + " = " + fmtExpr(e.value, depth);
+  }
+
+  if (k == "IndexExpr") {
+    var base = wrapPostfixBase(e.object, depth);
+    if (hasField(e, "member") && e.member == true && e.index.kind == "Literal" && typeOf(e.index.value) == "string" && isValidBareIdentifier(e.index.value)) {
+      return base + "." + e.index.value;
+    }
+    return base + "[" + fmtExpr(e.index, depth) + "]";
+  }
+
+  if (k == "SetIndex") {
+    var sop = hasField(e, "operator") ? e.operator.lexeme + "=" : "=";
+    return fmtExpr(e.target, depth) + " " + sop + " " + fmtExpr(e.value, depth);
+  }
+
+  if (k == "Call") {
+    var callee = wrapPostfixBase(e.callee, depth);
+    var args = [];
+    for (var ai = 0; ai < len(e.arguments); ai += 1) {
+      args[len(args)] = fmtExpr(e.arguments[ai], depth);
+    }
+    var single = callee + "(" + arrayJoin(args, ", ") + ")";
+    if (len(args) > 1 && len(single) > 100 && indexOf(single, "\n") < 0) {
+      var callInnerPad = indentStr(depth + 1);
+      var callClosePad = indentStr(depth);
+      return callee + "(\n" + callInnerPad + arrayJoin(args, ",\n" + callInnerPad) + "\n" + callClosePad + ")";
+    }
+    return single;
+  }
+
+  if (k == "ArrayExpr") {
+    if (len(e.elements) == 0) {
+      return "[]";
+    }
+    var items = [];
+    var hasMulti = false;
+    for (var ei = 0; ei < len(e.elements); ei += 1) {
+      var elStr = fmtExpr(e.elements[ei], depth);
+      if (indexOf(elStr, "\n") >= 0) {
+        hasMulti = true;
+      }
+      items[len(items)] = elStr;
+    }
+    var singleArr = "[" + arrayJoin(items, ", ") + "]";
+    if (!hasMulti && len(singleArr) <= 80) {
+      return singleArr;
+    }
+    var nextItems = [];
+    for (var ej = 0; ej < len(e.elements); ej += 1) {
+      nextItems[len(nextItems)] = fmtExpr(e.elements[ej], depth + 1);
+    }
+    var arrInnerPad = indentStr(depth + 1);
+    var arrClosePad = indentStr(depth);
+    return "[\n" + arrInnerPad + arrayJoin(nextItems, ",\n" + arrInnerPad) + "\n" + arrClosePad + "]";
+  }
+
+  if (k == "ObjectExpr") {
+    if (len(e.properties) == 0) {
+      return "{}";
+    }
+    var objItems = [];
+    var objHasMulti = false;
+    for (var pi = 0; pi < len(e.properties); pi += 1) {
+      var prop = e.properties[pi];
+      var keyOut = isValidBareIdentifier(prop.key) ? prop.key : escapeDoubleQuoted(prop.key);
+      var valOut = fmtExpr(prop.value, depth);
+      var entry = keyOut + ": " + valOut;
+      if (indexOf(entry, "\n") >= 0) {
+        objHasMulti = true;
+      }
+      objItems[len(objItems)] = entry;
+    }
+    var singleObj = "{ " + arrayJoin(objItems, ", ") + " }";
+    if (!objHasMulti && len(singleObj) <= 80) {
+      return singleObj;
+    }
+    var nextObjItems = [];
+    for (var pj = 0; pj < len(e.properties); pj += 1) {
+      var prop2 = e.properties[pj];
+      var keyOut2 = isValidBareIdentifier(prop2.key) ? prop2.key : escapeDoubleQuoted(prop2.key);
+      nextObjItems[len(nextObjItems)] = keyOut2 + ": " + fmtExpr(prop2.value, depth + 1);
+    }
+    var objInnerPad = indentStr(depth + 1);
+    var objClosePad = indentStr(depth);
+    return "{\n" + objInnerPad + arrayJoin(nextObjItems, ",\n" + objInnerPad) + "\n" + objClosePad + "}";
+  }
+
+  if (k == "TemplateLiteralExpr") {
+    var keepNewlines = false;
+    for (var ti = 0; ti < len(e.parts); ti += 2) {
+      var tp = e.parts[ti];
+      if (tp.kind == "Literal" && hasField(tp, "raw") && indexOf(tp.raw, "\n") >= 0) {
+        keepNewlines = true;
+        break;
+      }
+    }
+    var tParts = ["`"];
+    for (var tj = 0; tj < len(e.parts); tj += 1) {
+      var part = e.parts[tj];
+      if (tj % 2 == 0 && part.kind == "Literal" && typeOf(part.value) == "string") {
+        tParts[len(tParts)] = escapeTemplateContent(part.value, keepNewlines);
+      } else {
+        tParts[len(tParts)] = "${" + fmtExpr(part, depth) + "}";
+      }
+    }
+    tParts[len(tParts)] = "`";
+    return arrayJoin(tParts, "");
+  }
+
+  if (k == "FunctionExpr") {
+    var namePart = e.name != nil ? " " + e.name.lexeme : "";
+    var paramsStr = fmtParamList(e.params, e.restParam);
+    var maxEnd = hasField(e, "endOffset") ? max(0, e.endOffset - 1) : MAX_OFF;
+    var fnInner = fmtStatementList(e.body, depth + 1, maxEnd);
+    if (len(fnInner) == 0) {
+      return "function" + namePart + "(" + paramsStr + ") {}";
+    }
+    return "function" + namePart + "(" + paramsStr + ") {\n" + arrayJoin(fnInner, "\n") + "\n" + indentStr(depth) + "}";
+  }
+
+  assert(false, "Unsupported expression type in formatter: " + string(k));
+  return "";
+}
+
+function fmtForInitializer(init, depth) {
+  if (init == nil) {
+    return "";
+  }
+  if (init.kind == "VarStmt") {
+    var kw = init.isConst ? "const" : "var";
+    if (init.initializer != nil) {
+      return kw + " " + init.name.lexeme + " = " + fmtExpr(init.initializer, depth);
+    }
+    return kw + " " + init.name.lexeme;
+  }
+  if (init.kind == "ExpressionStmt") {
+    return fmtExpr(init.expression, depth);
+  }
+  assert(false, "Unsupported for-loop initializer: " + string(init.kind));
+  return "";
+}
+
+function fmtBody(body, depth, headerPrefix) {
+  if (body.kind == "BlockStmt") {
+    var maxEnd = hasField(body, "endOffset") ? max(0, body.endOffset - 1) : MAX_OFF;
+    var inner = fmtStatementList(body.statements, depth + 1, maxEnd);
+    if (len(inner) == 0) {
+      return [headerPrefix + " {}"];
+    }
+    return concatLines(concatLines([headerPrefix + " {"], inner), [indentStr(depth) + "}"]);
+  }
+  var singleInner = fmtStatement(body, depth + 1);
+  return concatLines(concatLines([headerPrefix + " {"], singleInner), [indentStr(depth) + "}"]);
+}
+
+function fmtIfStmt(stmt, depth, headerPrefix) {
+  var lines = fmtBody(stmt.thenBranch, depth, headerPrefix + "if (" + fmtExpr(stmt.condition, depth) + ")");
+  if (stmt.elseBranch == nil) {
+    return lines;
+  }
+  if (stmt.elseBranch.kind == "IfStmt") {
+    var elseLines = fmtIfStmt(stmt.elseBranch, depth, "");
+    var lastIdx = len(lines) - 1;
+    lines[lastIdx] = lines[lastIdx] + " else " + elseLines[0];
+    if (len(elseLines) > 1) {
+      return concatLines(lines, arraySlice(elseLines, 1, len(elseLines)));
+    }
+    return lines;
+  }
+  var pad = indentStr(depth);
+  var lastIdx2 = len(lines) - 1;
+  if (stmt.elseBranch.kind == "BlockStmt") {
+    var maxEnd = hasField(stmt.elseBranch, "endOffset") ? max(0, stmt.elseBranch.endOffset - 1) : MAX_OFF;
+    var inner = fmtStatementList(stmt.elseBranch.statements, depth + 1, maxEnd);
+    if (len(inner) == 0) {
+      lines[lastIdx2] = lines[lastIdx2] + " else {}";
+      return lines;
+    }
+    lines[lastIdx2] = lines[lastIdx2] + " else {";
+    return concatLines(concatLines(lines, inner), [pad + "}"]);
+  }
+  var singleElse = fmtStatement(stmt.elseBranch, depth + 1);
+  lines[lastIdx2] = lines[lastIdx2] + " else {";
+  return concatLines(concatLines(lines, singleElse), [pad + "}"]);
+}
+
+function fmtStatement(stmt, depth) {
+  var pad = indentStr(depth);
+  var k = stmt.kind;
+
+  if (k == "ImportStmt") {
+    var specs = [];
+    for (var si = 0; si < len(stmt.specifiers); si += 1) {
+      var sp = stmt.specifiers[si];
+      specs[len(specs)] = sp.imported.lexeme == sp.local.lexeme ? sp.imported.lexeme : sp.imported.lexeme + " as " + sp.local.lexeme;
+    }
+    var pathStr = escapeDoubleQuoted(stmt.source.literal != nil ? string(stmt.source.literal) : "");
+    return [pad + "import { " + arrayJoin(specs, ", ") + " } from " + pathStr + ";"];
+  }
+
+  if (k == "ExportStmt") {
+    if (stmt.declaration != nil) {
+      var inner = fmtStatement(stmt.declaration, depth);
+      var targetIdx = stmt.declaration.kind == "FunctionStmt" ? len(stmt.declaration.decorators) : 0;
+      var targetLine = inner[targetIdx];
+      inner[targetIdx] = pad + "export " + substr(targetLine, len(pad), len(targetLine) - len(pad));
+      return inner;
+    }
+    var eSpecs = [];
+    if (stmt.specifiers != nil) {
+      for (var ei = 0; ei < len(stmt.specifiers); ei += 1) {
+        var esp = stmt.specifiers[ei];
+        eSpecs[len(eSpecs)] = esp.local.lexeme == esp.exported.lexeme ? esp.local.lexeme : esp.local.lexeme + " as " + esp.exported.lexeme;
+      }
+    }
+    return [pad + "export { " + arrayJoin(eSpecs, ", ") + " };"];
+  }
+
+  if (k == "VarStmt") {
+    var vKw = stmt.isConst ? "const" : "var";
+    if (stmt.initializer != nil) {
+      return [
+        pad + vKw + " " + stmt.name.lexeme + " = " + fmtExpr(stmt.initializer, depth) + ";"
+      ];
+    }
+    return [pad + vKw + " " + stmt.name.lexeme + ";"];
+  }
+
+  if (k == "FunctionStmt") {
+    var decLines = [];
+    for (var di = 0; di < len(stmt.decorators); di += 1) {
+      decLines[len(decLines)] = pad + "@" + fmtExpr(stmt.decorators[di].expression, depth);
+    }
+    var paramsStr = fmtParamList(stmt.params, stmt.restParam);
+    var header = pad + "function " + stmt.name.lexeme + "(" + paramsStr + ")";
+    var maxEnd = hasField(stmt, "endOffset") ? max(0, stmt.endOffset - 1) : MAX_OFF;
+    var fnInner = fmtStatementList(stmt.body, depth + 1, maxEnd);
+    if (len(fnInner) == 0) {
+      decLines[len(decLines)] = header + " {}";
+      return decLines;
+    }
+    return concatLines(concatLines(concatLines(decLines, [header + " {"]), fnInner), [pad + "}"]);
+  }
+
+  if (k == "BlockStmt") {
+    var bMaxEnd = hasField(stmt, "endOffset") ? max(0, stmt.endOffset - 1) : MAX_OFF;
+    var bInner = fmtStatementList(stmt.statements, depth + 1, bMaxEnd);
+    if (len(bInner) == 0) {
+      return [pad + "{}"];
+    }
+    return concatLines(concatLines([pad + "{"], bInner), [pad + "}"]);
+  }
+
+  if (k == "IfStmt") {
+    return fmtIfStmt(stmt, depth, pad);
+  }
+
+  if (k == "WhileStmt") {
+    return fmtBody(stmt.body, depth, pad + "while (" + fmtExpr(stmt.condition, depth) + ")");
+  }
+
+  if (k == "ForStmt") {
+    var initStr = fmtForInitializer(stmt.initializer, depth);
+    var condStr = stmt.condition != nil ? " " + fmtExpr(stmt.condition, depth) : "";
+    var incStr = stmt.increment != nil ? " " + fmtExpr(stmt.increment, depth) : "";
+    var forHeader = pad + "for (" + arrayJoin([initStr, condStr, incStr], ";") + ")";
+    return fmtBody(stmt.body, depth, forHeader);
+  }
+
+  if (k == "ForOfStmt") {
+    var foKw = stmt.isConst ? "const" : "var";
+    return fmtBody(
+      stmt.body,
+      depth,
+      pad + "for (" + foKw + " " + stmt.name.lexeme + " of " + fmtExpr(stmt.iterable, depth) + ")"
+    );
+  }
+
+  if (k == "TryCatchStmt") {
+    var tryMaxEnd = hasField(stmt, "tryEndOffset") ? max(0, stmt.tryEndOffset - 1) : MAX_OFF;
+    var catchMaxEnd = hasField(stmt, "endOffset") ? max(0, stmt.endOffset - 1) : MAX_OFF;
+    var tryInner = fmtStatementList(stmt.tryBlock, depth + 1, tryMaxEnd);
+    var catchInner = fmtStatementList(stmt.catchBlock, depth + 1, catchMaxEnd);
+    var tLines = [];
+    if (len(tryInner) == 0) {
+      tLines = [pad + "try {}"];
+    } else {
+      tLines = concatLines(concatLines([pad + "try {"], tryInner), [pad + "}"]);
+    }
+    var catchHead = stmt.catchParam != nil ? "catch (" + stmt.catchParam + ")" : "catch";
+    var tLast = len(tLines) - 1;
+    if (len(catchInner) == 0) {
+      tLines[tLast] = tLines[tLast] + " " + catchHead + " {}";
+      return tLines;
+    }
+    tLines[tLast] = tLines[tLast] + " " + catchHead + " {";
+    return concatLines(concatLines(tLines, catchInner), [pad + "}"]);
+  }
+
+  if (k == "ReturnStmt") {
+    if (stmt.value != nil) {
+      return [pad + "return " + fmtExpr(stmt.value, depth) + ";"];
+    }
+    return [pad + "return;"];
+  }
+
+  if (k == "BreakStmt") {
+    return [pad + (stmt.isContinue ? "continue" : "break") + ";"];
+  }
+
+  if (k == "PrintStmt") {
+    var pInner = stmt.expression.kind == "Grouping" ? stmt.expression.expression : stmt.expression;
+    return [pad + "print(" + fmtExpr(pInner, depth) + ");"];
+  }
+
+  if (k == "ExpressionStmt") {
+    return [pad + fmtExpr(stmt.expression, depth) + ";"];
+  }
+
+  assert(false, "Unsupported statement type in formatter: " + string(k));
+  return [];
+}
+
+function fmtStatementList(statements, depth, maxEndOffset) {
+  var lines = [];
+  var prevSourceEndLine = 0;
+
+  for (var i = 0; i < len(statements); i += 1) {
+    var stmt = statements[i];
+    var sStartLine = stmtStartLine(stmt);
+    var sEndLine = stmtEndLine(stmt);
+    var sStartOff = stmtStartOffset(stmt);
+    var sEndOff = stmtEndOffset(stmt);
+
+    // Emit leading comments strictly before this statement's first token.
+    while (peekComment() != nil && peekComment().endOffset <= sStartOff && peekComment().endOffset <= maxEndOffset) {
+      var lc = consumeComment();
+      if (prevSourceEndLine > 0 && lc.line - prevSourceEndLine > 1 && len(lines) > 0 && lines[len(lines) - 1] != "") {
+        lines[len(lines)] = "";
+      }
+      lines = appendCommentLines(lines, lc, depth);
+      prevSourceEndLine = lc.endLine;
+    }
+
+    if (prevSourceEndLine > 0 && sStartLine - prevSourceEndLine > 1 && len(lines) > 0 && lines[len(lines) - 1] != "") {
+      lines[len(lines)] = "";
+    }
+
+    var stmtLines = fmtStatement(stmt, depth);
+
+    // Any comments still inside [sStartOff, sEndOff] stay attached cleanly.
+    while (peekComment() != nil && peekComment().endOffset <= sEndOff && peekComment().endOffset <= maxEndOffset) {
+      var ic = consumeComment();
+      if (ic.kind == "line") {
+        stmtLines = concatLines([indentStr(depth) + ic.text], stmtLines);
+      } else {
+        var idx = max(0, len(stmtLines) - 1);
+        stmtLines[idx] = stmtLines[idx] + " " + ic.text;
+      }
+    }
+
+    // Attach trailing comment on sEndLine before the next statement and inside maxEndOffset.
+    var nextStartOff = i + 1 < len(statements) ? stmtStartOffset(statements[i + 1]) : maxEndOffset;
+    while (peekComment() != nil && peekComment().line == sEndLine && peekComment().endOffset <= nextStartOff && peekComment().endOffset <= maxEndOffset) {
+      var tc = consumeComment();
+      if (len(stmtLines) > 0) {
+        var sLast = len(stmtLines) - 1;
+        stmtLines[sLast] = stmtLines[sLast] + " " + tc.text;
+      }
+    }
+
+    lines = concatLines(lines, stmtLines);
+    prevSourceEndLine = max(prevSourceEndLine, sEndLine);
+  }
+
+  // Trailing comments inside this block/program before closing brace/EOF.
+  while (peekComment() != nil && peekComment().endOffset <= maxEndOffset) {
+    var trc = consumeComment();
+    if (prevSourceEndLine > 0 && trc.line - prevSourceEndLine > 1 && len(lines) > 0 && lines[len(lines) - 1] != "") {
+      lines[len(lines)] = "";
+    }
+    lines = appendCommentLines(lines, trc, depth);
+    prevSourceEndLine = trc.endLine;
+  }
+
+  return lines;
+}
+
+export function formatSource(source, filePath) {
+  var parsed = parseSourceWithFile(source, filePath);
+  if (!parsed.ok) {
+    var formattedErrors = [];
+    for (var i = 0; i < len(parsed.errors); i += 1) {
+      var err = parsed.errors[i];
+      formattedErrors[len(formattedErrors)] = formatError(source, err.token, err.message, "Parse");
+    }
+    return {
+      ok: false,
+      formatted: nil,
+      errors: parsed.errors,
+      formattedErrors: formattedErrors
+    };
+  }
+
+  FMT_COMMENTS = parsed.comments;
+  FMT_COMMENT_IDX = 0;
+  var outLines = fmtStatementList(parsed.statements, 0, MAX_OFF);
+  FMT_COMMENTS = [];
+  FMT_COMMENT_IDX = 0;
+
+  var endLen = len(outLines);
+  while (endLen > 0 && outLines[endLen - 1] == "") {
+    endLen -= 1;
+  }
+  if (endLen == 0) {
+    return { ok: true, formatted: "", errors: [], formattedErrors: [] };
+  }
+  var trimmed = endLen == len(outLines) ? outLines : arraySlice(outLines, 0, endLen);
+  return {
+    ok: true,
+    formatted: arrayJoin(trimmed, "\n") + "\n",
+    errors: [],
+    formattedErrors: []
+  };
+}

@@ -10,4 +10,6 @@ export interface Token {
     endColumn?: number;
     startOffset?: number;
     endOffset?: number;
+    file?: string;
+    originalLexeme?: string;
 }

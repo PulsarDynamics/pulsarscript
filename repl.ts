@@ -141,7 +141,10 @@ class REPL {
         statements = parser.parse();
       } catch (error) {
         if (error instanceof ParseError) {
-          console.error(errorReporter.formatError(error.token, error.message, 'Parse'));
+          const list = error.errors && error.errors.length > 0 ? error.errors : [error];
+          for (const e of list) {
+            console.error(errorReporter.formatError(e.token, e.message, 'Parse'));
+          }
           return;
         }
         throw error;
@@ -152,7 +155,10 @@ class REPL {
         this.analyzer.analyze(statements);
       } catch (error) {
         if (error instanceof SemanticError) {
-          console.error(errorReporter.formatError(error.token, error.message, 'Semantic'));
+          const list = error.errors && error.errors.length > 0 ? error.errors : [error];
+          for (const e of list) {
+            console.error(errorReporter.formatError(e.token, e.message, 'Semantic'));
+          }
           return;
         }
         throw error;

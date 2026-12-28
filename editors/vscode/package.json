@@ -1,24 +1,48 @@
 {
   "name": "pulsarscript",
   "displayName": "PulsarScript",
-  "description": "Language support (LSP diagnostics, completions, hover, cross-file definitions, formatting) and AppManifest.json schema validation for PulsarScript.",
-  "version": "1.2.0",
+  "description": "Language Server (100 typed APIs, decorators, Quick Fixes, formatting, cross-file definitions) and AppManifest.json validation for PulsarScript v1.3.",
+  "version": "1.4.0",
   "publisher": "PulsarDynamics",
+  "license": "MIT",
+  "icon": "icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PulsarDynamics/pulsarscript"
+  },
+  "keywords": [
+    "pulsarscript",
+    "pulsaros",
+    "lsp",
+    "language-server",
+    "sandbox",
+    "bytecode"
+  ],
   "engines": {
     "vscode": "^1.85.0"
   },
-  "categories": ["Programming Languages", "Linters", "Formatters"],
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters"
+  ],
   "activationEvents": [
     "onLanguage:pulsarscript",
     "workspaceContains:**/AppManifest.json"
   ],
-  "main": "./out/extension.js",
+  "main": "./dist/extension.js",
   "contributes": {
     "languages": [
       {
         "id": "pulsarscript",
-        "aliases": ["PulsarScript", "pulsarscript"],
-        "extensions": [".puls", ".poo"],
+        "aliases": [
+          "PulsarScript",
+          "pulsarscript"
+        ],
+        "extensions": [
+          ".puls",
+          ".poo"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -29,10 +53,26 @@
         "path": "./syntaxes/pulsarscript.tmLanguage.json"
       }
     ],
+    "snippets": [
+      {
+        "language": "pulsarscript",
+        "path": "./snippets/pulsarscript.json"
+      }
+    ],
     "jsonValidation": [
       {
         "fileMatch": "AppManifest.json",
         "url": "./schemas/app-manifest.schema.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "pulsarscript.restartServer",
+        "title": "PulsarScript: Restart Language Server"
+      },
+      {
+        "command": "pulsarscript.showOutput",
+        "title": "PulsarScript: Show Language Server Output"
       }
     ],
     "configuration": {
@@ -40,19 +80,26 @@
       "properties": {
         "pulsarscript.serverCommand": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["bun", "run", "lsp/server.ts"],
-          "description": "Command and arguments used to launch the PulsarScript Language Server over stdio."
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Optional override command and arguments for launching the PulsarScript Language Server (leave empty to use the bundled Node.js LSP server)."
         },
         "pulsarscript.manifestPath": {
           "type": "string",
           "default": "",
-          "description": "Optional explicit path to AppManifest.json for capability linting."
+          "description": "Optional explicit path to AppManifest.json for capability linting and Quick Fixes."
         }
       }
     }
   },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
   "scripts": {
-    "compile": "tsc -p ."
+    "compile": "tsc --noEmit -p .",
+    "build": "bun run ../../scripts/build-vscode.ts",
+    "package": "bun run ../../scripts/build-vscode.ts && pnpm dlx --allow-build=@vscode/vsce-sign @vscode/vsce package --no-dependencies"
   }
 }

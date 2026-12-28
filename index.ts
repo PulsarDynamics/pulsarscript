@@ -99,7 +99,10 @@ try {
     console.log(`✓ Generated ${statements.length} statements\n`);
 } catch (error) {
     if (error instanceof ParseError) {
-      console.error(errorReporter.formatError(error.token, error.message, 'Parse'));
+      const list = error.errors && error.errors.length > 0 ? error.errors : [error];
+      for (const e of list) {
+        console.error(errorReporter.formatError(e.token, e.message, 'Parse'));
+      }
       process.exit(1);
     } else {
       console.error("✗ An unexpected error occurred during parsing:", error);
@@ -115,7 +118,10 @@ try {
     console.log("✓ Semantic analysis completed successfully\n");
 } catch (error) {
     if (error instanceof SemanticError) {
-      console.error(errorReporter.formatError(error.token, error.message, 'Semantic'));
+      const list = error.errors && error.errors.length > 0 ? error.errors : [error];
+      for (const e of list) {
+        console.error(errorReporter.formatError(e.token, e.message, 'Semantic'));
+      }
       process.exit(1);
     } else {
       console.error("✗ An unexpected error occurred during semantic analysis:", error);

@@ -152,11 +152,20 @@ func (s DebugSnapshot) AppendJSON(dst []byte) []byte {
 	return append(dst, '}')
 }
 
-// Debugger wraps a VM with line-map breakpoints, step in/over/out, local inspection,
-// and paused wall-time budgets while stopped at a breakpoint (DX-05).
+// FunctionBreakpoint represents a breakpoint on a function's entry or OpReturn instructions.
+type FunctionBreakpoint struct {
+	Name     string `json:"name"`
+	OnReturn bool   `json:"onReturn,omitempty"`
+}
+
+// Debugger wraps a VM with line-map, IP, and function breakpoints, step in/over/out,
+// local/global inspection and live mutation, and paused wall-time budgets while stopped (DX-05).
 type Debugger struct {
 	vm                  *VM
 	breakpoints         []Breakpoint
+	ipBreakpoints       []int
+	fnBreakpoints       []FunctionBreakpoint
+	fnBounds            map[int]int
 	steps               int
 	elapsed             time.Duration
 	maxSteps            int
@@ -168,8 +177,22 @@ type Debugger struct {
 // NewDebugger attaches a source debugger to vm using the VM's configured budgets.
 func NewDebugger(vm *VM) *Debugger {
 	maxSteps, maxDur, _, _ := vm.BudgetConfig()
+	addrs := make([]int, 0, len(vm.module.Functions))
+	for addr := range vm.module.Functions {
+		addrs = append(addrs, addr)
+	}
+	sort.Ints(addrs)
+	bounds := make(map[int]int, len(addrs))
+	for i, addr := range addrs {
+		end := len(vm.module.Code)
+		if i+1 < len(addrs) {
+			end = addrs[i+1]
+		}
+		bounds[addr] = end
+	}
 	return &Debugger{
 		vm:          vm,
+		fnBounds:    bounds,
 		maxSteps:    maxSteps,
 		maxDuration: maxDur,
 	}
@@ -199,9 +222,169 @@ func (d *Debugger) RemoveBreakpoint(file string, line int) bool {
 	return false
 }
 
-// ClearBreakpoints removes all breakpoints.
+// AddIPBreakpoint registers a breakpoint at bytecode instruction pointer ip.
+func (d *Debugger) AddIPBreakpoint(ip int) {
+	if ip < 0 || ip >= len(d.vm.module.Code) {
+		return
+	}
+	for _, existing := range d.ipBreakpoints {
+		if existing == ip {
+			return
+		}
+	}
+	d.ipBreakpoints = append(d.ipBreakpoints, ip)
+}
+
+// RemoveIPBreakpoint removes an IP breakpoint, reporting whether it existed.
+func (d *Debugger) RemoveIPBreakpoint(ip int) bool {
+	for i, existing := range d.ipBreakpoints {
+		if existing == ip {
+			d.ipBreakpoints = append(d.ipBreakpoints[:i], d.ipBreakpoints[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// IPBreakpoints returns a sorted copy of registered IP breakpoints.
+func (d *Debugger) IPBreakpoints() []int {
+	out := make([]int, len(d.ipBreakpoints))
+	copy(out, d.ipBreakpoints)
+	sort.Ints(out)
+	return out
+}
+
+// AddFunctionBreakpoint registers a breakpoint on function entry (onReturn=false)
+// or on its OpReturn instructions (onReturn=true).
+func (d *Debugger) AddFunctionBreakpoint(name string, onReturn bool) {
+	if name == "" {
+		return
+	}
+	for _, bp := range d.fnBreakpoints {
+		if bp.Name == name && bp.OnReturn == onReturn {
+			return
+		}
+	}
+	d.fnBreakpoints = append(d.fnBreakpoints, FunctionBreakpoint{Name: name, OnReturn: onReturn})
+}
+
+// RemoveFunctionBreakpoint removes a matching function breakpoint.
+func (d *Debugger) RemoveFunctionBreakpoint(name string, onReturn bool) bool {
+	for i, bp := range d.fnBreakpoints {
+		if bp.Name == name && bp.OnReturn == onReturn {
+			d.fnBreakpoints = append(d.fnBreakpoints[:i], d.fnBreakpoints[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// FunctionBreakpoints returns a sorted copy of registered function breakpoints.
+func (d *Debugger) FunctionBreakpoints() []FunctionBreakpoint {
+	out := make([]FunctionBreakpoint, len(d.fnBreakpoints))
+	copy(out, d.fnBreakpoints)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return !out[i].OnReturn && out[j].OnReturn
+	})
+	return out
+}
+
+// ClearBreakpoints removes all line, IP, and function breakpoints.
 func (d *Debugger) ClearBreakpoints() {
 	d.breakpoints = d.breakpoints[:0]
+	d.ipBreakpoints = d.ipBreakpoints[:0]
+	d.fnBreakpoints = d.fnBreakpoints[:0]
+}
+
+// SetLocal replaces a local variable's value in the given Snapshot frame index
+// (0 = top active frame, len(frames)-1 = <script> root).
+func (d *Debugger) SetLocal(frameIdx int, name string, val Value) error {
+	if d.vm.halted {
+		return errors.New("cannot mutate local while VM is halted")
+	}
+	if name == "" {
+		return errors.New("local name is required")
+	}
+	vm := d.vm
+	totalFrames := len(vm.frames) + 1
+	if frameIdx < 0 || frameIdx >= totalFrames {
+		return fmt.Errorf("frame index %d out of range (0..%d)", frameIdx, totalFrames-1)
+	}
+	if frameIdx == len(vm.frames) {
+		// Root <script> frame.
+		for slot := 0; slot < vm.rootLocals && slot < len(vm.stack); slot++ {
+			if fmt.Sprintf("local_%d", slot) == name {
+				if err := vm.accountValue(val); err != nil {
+					return err
+				}
+				vm.stack[slot] = val
+				return nil
+			}
+		}
+		return fmt.Errorf("local %q not found in frame %d", name, frameIdx)
+	}
+	fr := vm.frames[len(vm.frames)-1-frameIdx]
+	var fnInfo FunctionInfo
+	var hasInfo bool
+	if fr.cl != nil {
+		fnInfo = fr.cl.fn
+		hasInfo = true
+	} else if info, ok := vm.module.Functions[fr.fnAddr]; ok {
+		fnInfo = info
+		hasInfo = true
+	}
+	for slot := 0; slot < fr.locals && fr.base+slot < len(vm.stack); slot++ {
+		slotName := fmt.Sprintf("local_%d", slot)
+		if hasInfo && slot < len(fnInfo.LocalNames) && fnInfo.LocalNames[slot] != "" {
+			slotName = fnInfo.LocalNames[slot]
+		}
+		if slotName == name || fmt.Sprintf("local_%d", slot) == name {
+			if err := vm.accountValue(val); err != nil {
+				return err
+			}
+			vm.stack[fr.base+slot] = val
+			return nil
+		}
+	}
+	return fmt.Errorf("local %q not found in frame %d", name, frameIdx)
+}
+
+// SetGlobal sets or replaces a global variable in the debugged VM.
+func (d *Debugger) SetGlobal(name string, val Value) error {
+	if name == "" {
+		return errors.New("global name is required")
+	}
+	if err := d.vm.accountValue(val); err != nil {
+		return err
+	}
+	d.vm.globals[name] = val
+	return nil
+}
+
+// SetReturnValue replaces the pending return value on top of the stack when paused on OpReturn.
+func (d *Debugger) SetReturnValue(val Value) error {
+	vm := d.vm
+	if vm.halted {
+		return errors.New("cannot mutate return value while VM is halted")
+	}
+	if vm.ip < 0 || vm.ip >= len(vm.module.Code) {
+		return errors.New("instruction pointer out of range")
+	}
+	if byte(vm.module.Code[vm.ip]) != OpReturn {
+		opName, _, _ := OpcodeName(byte(vm.module.Code[vm.ip]))
+		return fmt.Errorf("must be paused on RETURN to set return value (current opcode: %s at ip %d)", opName, vm.ip)
+	}
+	if len(vm.stack) == 0 {
+		return errors.New("stack is empty at RETURN")
+	}
+	if err := vm.accountValue(val); err != nil {
+		return err
+	}
+	vm.stack[len(vm.stack)-1] = val
+	return nil
 }
 
 // Breakpoints returns a sorted copy of registered breakpoints.
@@ -226,6 +409,48 @@ func (d *Debugger) ResetBudgets() {
 	d.elapsed = 0
 	d.lastErr = nil
 	d.stoppedAtBreakpoint = false
+}
+
+func (d *Debugger) matchesIPOrFunctionBreakpoint(ip int) bool {
+	for _, bpIP := range d.ipBreakpoints {
+		if bpIP == ip {
+			return true
+		}
+	}
+	if len(d.fnBreakpoints) == 0 || ip < 0 || ip >= len(d.vm.module.Code) {
+		return false
+	}
+	isReturn := byte(d.vm.module.Code[ip]) == OpReturn
+	for _, bp := range d.fnBreakpoints {
+		if !bp.OnReturn {
+			if fn, ok := d.vm.module.Functions[ip]; ok && (fn.Name == bp.Name || displayFuncName(fn.Name) == bp.Name) {
+				return true
+			}
+			continue
+		}
+		if !isReturn {
+			continue
+		}
+		if len(d.vm.frames) > 0 {
+			top := d.vm.frames[len(d.vm.frames)-1]
+			if top.name == bp.Name || displayFuncName(top.name) == bp.Name {
+				return true
+			}
+		} else {
+			for addr, end := range d.fnBounds {
+				if ip >= addr && ip < end {
+					if fn, ok := d.vm.module.Functions[addr]; ok && (fn.Name == bp.Name || displayFuncName(fn.Name) == bp.Name) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (d *Debugger) matchesAnyBreakpoint(ip int, file string, line int) bool {
+	return d.matchesIPOrFunctionBreakpoint(ip) || d.matchesBreakpoint(file, line)
 }
 
 func (d *Debugger) matchesBreakpoint(file string, line int) bool {
@@ -292,20 +517,25 @@ func (d *Debugger) Continue() DebugSnapshot {
 	burstStart := d.beginBurst()
 	defer d.endBurst(burstStart)
 
+	startIP := d.vm.ip
 	startLine := d.vm.LineAtIP(d.vm.ip)
 	startFile := d.vm.FileAtIP(d.vm.ip)
 	startDepth := len(d.vm.frames)
 	skipStart := d.stoppedAtBreakpoint
 
 	for !d.vm.halted && d.vm.ip < len(d.vm.module.Code) {
-		curLine := d.vm.LineAtIP(d.vm.ip)
-		curFile := d.vm.FileAtIP(d.vm.ip)
+		curIP := d.vm.ip
+		curLine := d.vm.LineAtIP(curIP)
+		curFile := d.vm.FileAtIP(curIP)
 		curDepth := len(d.vm.frames)
-		if skipStart && (curDepth < startDepth || (curDepth == startDepth && (curLine != startLine || curFile != startFile))) {
+		if skipStart && (curDepth < startDepth || (curDepth == startDepth && (curIP != startIP && (curLine != startLine || curFile != startFile)))) {
 			skipStart = false
 		}
-		isSameStartBp := skipStart && curDepth == startDepth && curLine == startLine && curFile == startFile
-		if !isSameStartBp && d.matchesBreakpoint(curFile, curLine) {
+		isSameStartIP := skipStart && curDepth == startDepth && curIP == startIP
+		isSameStartLine := skipStart && curDepth == startDepth && curLine == startLine && curFile == startFile
+		hitIPOrFn := !isSameStartIP && d.matchesIPOrFunctionBreakpoint(curIP)
+		hitLine := !isSameStartLine && d.matchesBreakpoint(curFile, curLine)
+		if hitIPOrFn || hitLine {
 			d.stoppedAtBreakpoint = true
 			return d.Snapshot("breakpoint")
 		}
@@ -315,8 +545,12 @@ func (d *Debugger) Continue() DebugSnapshot {
 			d.lastErr = err
 			return d.Snapshot(reasonForErr(err))
 		}
-		if skipStart && len(d.vm.frames) == startDepth && d.vm.ip < prevIP {
-			skipStart = false
+		if skipStart && d.vm.ip != prevIP {
+			if d.matchesIPOrFunctionBreakpoint(prevIP) && !d.matchesBreakpoint(startFile, startLine) {
+				skipStart = false
+			} else if len(d.vm.frames) == startDepth && d.vm.ip < prevIP {
+				skipStart = false
+			}
 		}
 	}
 	d.stoppedAtBreakpoint = false
@@ -342,7 +576,7 @@ func (d *Debugger) StepInstruction() DebugSnapshot {
 		d.stoppedAtBreakpoint = false
 		return d.Snapshot("halted")
 	}
-	d.stoppedAtBreakpoint = d.matchesBreakpoint(d.vm.FileAtIP(d.vm.ip), d.vm.LineAtIP(d.vm.ip))
+	d.stoppedAtBreakpoint = d.matchesAnyBreakpoint(d.vm.ip, d.vm.FileAtIP(d.vm.ip), d.vm.LineAtIP(d.vm.ip))
 	return d.Snapshot("step")
 }
 
@@ -369,6 +603,7 @@ func (d *Debugger) StepOut() DebugSnapshot {
 	burstStart := d.beginBurst()
 	defer d.endBurst(burstStart)
 
+	startIP := d.vm.ip
 	startLine := d.vm.LineAtIP(d.vm.ip)
 	startFile := d.vm.FileAtIP(d.vm.ip)
 	skipStart := d.stoppedAtBreakpoint
@@ -383,14 +618,16 @@ func (d *Debugger) StepOut() DebugSnapshot {
 		if d.vm.halted || d.vm.ip >= len(d.vm.module.Code) {
 			break
 		}
-		curLine := d.vm.LineAtIP(d.vm.ip)
-		curFile := d.vm.FileAtIP(d.vm.ip)
+		curIP := d.vm.ip
+		curLine := d.vm.LineAtIP(curIP)
+		curFile := d.vm.FileAtIP(curIP)
 		curDepth := len(d.vm.frames)
-		if skipStart && (curDepth < startDepth || (curDepth == startDepth && ((curLine != startLine || curFile != startFile) || d.vm.ip < prevIP))) {
+		if skipStart && (curDepth < startDepth || (curDepth == startDepth && ((curIP != startIP && (curLine != startLine || curFile != startFile)) || d.vm.ip < prevIP))) {
 			skipStart = false
 		}
-		isSameStartBp := skipStart && curDepth == startDepth && curLine == startLine && curFile == startFile
-		if !isSameStartBp && d.matchesBreakpoint(curFile, curLine) {
+		isSameStartIP := skipStart && curDepth == startDepth && curIP == startIP
+		isSameStartLine := skipStart && curDepth == startDepth && curLine == startLine && curFile == startFile
+		if (!isSameStartIP && d.matchesIPOrFunctionBreakpoint(curIP)) || (!isSameStartLine && d.matchesBreakpoint(curFile, curLine)) {
 			d.stoppedAtBreakpoint = true
 			return d.Snapshot("breakpoint")
 		}
@@ -411,6 +648,7 @@ func (d *Debugger) stepLine(stepInto bool) DebugSnapshot {
 	burstStart := d.beginBurst()
 	defer d.endBurst(burstStart)
 
+	startIP := d.vm.ip
 	startLine := d.vm.LineAtIP(d.vm.ip)
 	startFile := d.vm.FileAtIP(d.vm.ip)
 	startDepth := len(d.vm.frames)
@@ -426,14 +664,16 @@ func (d *Debugger) stepLine(stepInto bool) DebugSnapshot {
 		if d.vm.halted || d.vm.ip >= len(d.vm.module.Code) {
 			break
 		}
-		curLine := d.vm.LineAtIP(d.vm.ip)
-		curFile := d.vm.FileAtIP(d.vm.ip)
+		curIP := d.vm.ip
+		curLine := d.vm.LineAtIP(curIP)
+		curFile := d.vm.FileAtIP(curIP)
 		curDepth := len(d.vm.frames)
-		if skipStart && (curDepth < startDepth || (curDepth == startDepth && ((curLine != startLine || curFile != startFile) || d.vm.ip < prevIP))) {
+		if skipStart && (curDepth < startDepth || (curDepth == startDepth && ((curIP != startIP && (curLine != startLine || curFile != startFile)) || d.vm.ip < prevIP))) {
 			skipStart = false
 		}
-		isSameStartBp := skipStart && curDepth == startDepth && curLine == startLine && curFile == startFile
-		if !isSameStartBp && d.matchesBreakpoint(curFile, curLine) {
+		isSameStartIP := skipStart && curDepth == startDepth && curIP == startIP
+		isSameStartLine := skipStart && curDepth == startDepth && curLine == startLine && curFile == startFile
+		if (!isSameStartIP && d.matchesIPOrFunctionBreakpoint(curIP)) || (!isSameStartLine && d.matchesBreakpoint(curFile, curLine)) {
 			d.stoppedAtBreakpoint = true
 			return d.Snapshot("breakpoint")
 		}

@@ -14,6 +14,7 @@ export interface CommentToken {
 
 export class Lexer {
   private source: string;
+  private file?: string;
   private tokens: Token[] = [];
   public readonly comments: CommentToken[] = [];
   private start = 0;
@@ -43,8 +44,9 @@ export class Lexer {
     'export': TokenType.EXPORT
   };
 
-  constructor(source: string) {
+  constructor(source: string, file?: string) {
     this.source = source;
+    this.file = file;
   }
 
   scanTokens(): Token[] {
@@ -64,6 +66,7 @@ export class Lexer {
       endColumn: col,
       startOffset: this.current,
       endOffset: this.current,
+      ...(this.file ? { file: this.file } : {}),
     });
     return this.tokens;
   }
@@ -176,14 +179,14 @@ export class Lexer {
         if (this.match('&')) {
           this.addToken(TokenType.AND, null, "&&");
         } else {
-          throw new ParseError(this.makeToken(TokenType.EOF, c), `Unexpected character '${c}' at line ${this.line}`);
+          throw new ParseError(this.makeToken(TokenType.EOF, c), `Unexpected character '${c}'.`);
         }
         break;
       case '|':
         if (this.match('|')) {
           this.addToken(TokenType.OR, null, "||");
         } else {
-          throw new ParseError(this.makeToken(TokenType.EOF, c), `Unexpected character '${c}' at line ${this.line}`);
+          throw new ParseError(this.makeToken(TokenType.EOF, c), `Unexpected character '${c}'.`);
         }
         break;
       case ' ':
@@ -200,13 +203,18 @@ export class Lexer {
       case '`':
         this.scanTemplateSegment(true);
         break;
+      case "'":
+        throw new ParseError(
+          this.makeToken(TokenType.EOF, c),
+          `Unexpected character '''. PulsarScript strings use double quotes ("...") or backticks (\`...\`).`
+        );
       default:
         if (this.isDigit(c)) {
           this.number(c);
         } else if (this.isAlpha(c)) {
           this.identifier();
         } else {
-          throw new ParseError(this.makeToken(TokenType.EOF, c), `Unexpected character '${c}' at line ${this.line}`);
+          throw new ParseError(this.makeToken(TokenType.EOF, c), `Unexpected character '${c}'.`);
         }
         break;
     }
@@ -235,7 +243,17 @@ export class Lexer {
         this.lineStart = this.current;
       }
     }
-    throw new ParseError({ type: TokenType.EOF, lexeme: "/*", literal: null, line: startLine, column: startCol }, `Unterminated block comment at line ${startLine}.`);
+    throw new ParseError(
+      {
+        type: TokenType.EOF,
+        lexeme: "/*",
+        literal: null,
+        line: startLine,
+        column: startCol,
+        ...(this.file ? { file: this.file } : {}),
+      },
+      `Unterminated block comment.`
+    );
   }
 
   private string() {
@@ -256,7 +274,17 @@ export class Lexer {
     }
 
     if (this.isAtEnd()) {
-      throw new ParseError({ type: TokenType.STRING, lexeme: '"', literal: null, line: this.line, column: startCol }, `Unterminated string at line ${this.line}`);
+      throw new ParseError(
+        {
+          type: TokenType.STRING,
+          lexeme: '"',
+          literal: null,
+          line: startLine,
+          column: startCol,
+          ...(this.file ? { file: this.file } : {}),
+        },
+        `Unterminated string.`
+      );
     }
 
     // The closing ".
@@ -274,11 +302,12 @@ export class Lexer {
       endColumn: endCol,
       startOffset: this.start,
       endOffset: this.current,
+      ...(this.file ? { file: this.file } : {}),
     });
-    void startLine;
   }
 
   private scanTemplateSegment(isHead: boolean) {
+    const startLine = this.line;
     const startCol = this.start - this.lineStart + 1;
     let out = "";
     while (!this.isAtEnd()) {
@@ -295,6 +324,7 @@ export class Lexer {
           endColumn: this.current - this.lineStart + 1,
           startOffset: this.start,
           endOffset: this.current,
+          ...(this.file ? { file: this.file } : {}),
         });
         return;
       }
@@ -313,6 +343,7 @@ export class Lexer {
           endColumn: this.current - this.lineStart + 1,
           startOffset: this.start,
           endOffset: this.current,
+          ...(this.file ? { file: this.file } : {}),
         });
         return;
       }
@@ -328,8 +359,15 @@ export class Lexer {
       }
     }
     throw new ParseError(
-      { type: TokenType.TEMPLATE_STRING, lexeme: '`', literal: null, line: this.line, column: startCol },
-      `Unterminated template literal at line ${this.line}.`
+      {
+        type: TokenType.TEMPLATE_STRING,
+        lexeme: '`',
+        literal: null,
+        line: startLine,
+        column: startCol,
+        ...(this.file ? { file: this.file } : {}),
+      },
+      `Unterminated template literal.`
     );
   }
 
@@ -341,6 +379,7 @@ export class Lexer {
       literal: null,
       line: this.line,
       column: escCol,
+      ...(this.file ? { file: this.file } : {}),
     });
     if (this.isAtEnd()) {
       throw new ParseError(escTok('\\'), "Unterminated escape sequence.");
@@ -396,7 +435,7 @@ export class Lexer {
     if (firstChar === '0' && (this.peek() === 'x' || this.peek() === 'X')) {
       this.advance();
       if (!this.isHexDigit(this.peek())) {
-        throw new ParseError(this.makeToken(TokenType.NUMBER), `Invalid hex literal at line ${this.line}.`);
+        throw new ParseError(this.makeToken(TokenType.NUMBER), `Invalid hex literal.`);
       }
       while (this.isHexDigit(this.peek())) this.advance();
       const text = this.source.substring(this.start, this.current);
@@ -419,7 +458,7 @@ export class Lexer {
         this.advance();
       }
       if (!this.isDigit(this.peek())) {
-        throw new ParseError(this.makeToken(TokenType.NUMBER), `Invalid exponent in number literal at line ${this.line}.`);
+        throw new ParseError(this.makeToken(TokenType.NUMBER), `Invalid exponent in number literal.`);
       }
       while (this.isDigit(this.peek())) this.advance();
     }
@@ -494,6 +533,7 @@ export class Lexer {
       endColumn: this.current - this.lineStart + 1,
       startOffset: this.start,
       endOffset: this.current,
+      ...(this.file ? { file: this.file } : {}),
     };
   }
 
@@ -510,6 +550,7 @@ export class Lexer {
       endColumn: this.current - this.lineStart + 1,
       startOffset: this.start,
       endOffset: this.current,
+      ...(this.file ? { file: this.file } : {}),
     });
   }
 }

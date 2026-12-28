@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { Lexer } from "./Lexer";
 import { Parser, ParseError } from "./Parser";
 import { SemanticAnalyzer, SemanticError } from "./SemanticAnalyzer";
@@ -62,10 +63,11 @@ if (/\.poo$/.test(inputPath)) {
 const outputPath = positionalArgs[1] || inputPath.replace(/\.(puls|poo)$/, ".json") || "out.bytecode.json";
 
 const source = await Bun.file(inputPath).text();
-const reporter = new ErrorReporter(source);
+const displayEntry = basename(inputPath);
+let fileSources: Record<string, string> = { [displayEntry]: source };
 
 try {
-  const lexer = new Lexer(source);
+  const lexer = new Lexer(source, displayEntry);
   const tokens = lexer.scanTokens();
   const parser = new Parser(tokens);
   let stmts = parser.parse();
@@ -74,6 +76,7 @@ try {
     const linked = linkModule(inputPath, { entrySource: source });
     stmts = linked.statements;
     sources = linked.sources;
+    fileSources = linked.fileSources;
   }
   // Same front end as the interpreter: scoping, unknown names and call arity are checked
   // against the source before any bytecode exists (SPEC 7).
@@ -107,7 +110,13 @@ try {
 } catch (err: any) {
   if (err instanceof ParseError || err instanceof SemanticError) {
     const errorType = err instanceof ParseError ? "Parse" : "Semantic";
-    console.error(reporter.formatError(err.token, err.message, errorType));
+    const activeSources = err.fileSources ? { ...fileSources, ...err.fileSources } : fileSources;
+    const list = err.errors && err.errors.length > 0 ? err.errors : [err];
+    for (const e of list) {
+      const errFile = e.token?.file ?? displayEntry;
+      const errSrc = activeSources[errFile] ?? source;
+      console.error(new ErrorReporter(errSrc, errFile).formatError(e.token, e.message, errorType));
+    }
     process.exit(1);
   }
   console.error("Compilation error:", err.message ?? err);

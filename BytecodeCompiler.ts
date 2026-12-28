@@ -1208,7 +1208,8 @@ export class BytecodeCompiler implements ExprVisitor<void>, StmtVisitor<void> {
     // is a compile-time error, never a HOST_CALL that fails at runtime (SPEC 4.6, D3).
     const host = lookupHostFunction(calleeName);
     if (!host) {
-      throw new SemanticError(expr.callee.name, `Unknown function '${calleeName}'.`);
+      const displayName = expr.callee.name.originalLexeme ?? calleeName.replace(/^__m\d+\$/, "");
+      throw new SemanticError(expr.callee.name, `Unknown function '${displayName}'.`);
     }
     const arity = arityError(host, expr.arguments.length);
     if (arity) throw new SemanticError(expr.paren, arity);

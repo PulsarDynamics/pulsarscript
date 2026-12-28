@@ -131,6 +131,7 @@ type upvalue struct {
 type closure struct {
 	fn       FunctionInfo
 	upvalues []*upvalue
+	native   func(vm *VM, args []Value) (Value, error)
 }
 
 type handlerEntry struct {
@@ -816,6 +817,10 @@ type VM struct {
 	strCacheByte int
 	strCacheRune int
 	strCacheLen  int
+	// Runtime function hooks (nil when unhooked for zero hot-path overhead)
+	hooks       map[int][]registeredHook
+	hookSeq     uint64
+	activeHooks map[hookKey]int
 }
 
 // excHandler tracks a try/catch block's catch handler location
@@ -827,15 +832,17 @@ type excHandler struct {
 }
 
 type callFrame struct {
-	returnIP int
-	base     int
-	locals   int
-	name     string
-	arity    int
-	fnAddr   int
-	cl       *closure
-	callLine int
-	callFile string
+	returnIP      int
+	base          int
+	locals        int
+	name          string
+	arity         int
+	fnAddr        int
+	cl            *closure
+	callLine      int
+	callFile      string
+	hookArgs      []Value
+	hasAfterHooks bool
 }
 
 // VMConfig provides configurable limits for VM instances.
@@ -2525,6 +2532,16 @@ func (vm *VM) Step() error {
 		}
 		vm.closeUpvalues(frame.base)
 		vm.stack = vm.stack[:frame.base]
+		if frame.hasAfterHooks && len(vm.hooks) > 0 {
+			_, _, after := vm.collectActiveHooks(frame.fnAddr)
+			if len(after) > 0 {
+				var hErr error
+				ret, hErr = vm.runAfterHooks(after, frame.fnAddr, vm.opIP, ret, frame.hookArgs)
+				if hErr != nil {
+					return hErr
+				}
+			}
+		}
 		return vm.push(ret)
 	case OpHostCall:
 		if vm.ip+1 >= len(code) {
@@ -2858,8 +2875,6 @@ func (vm *VM) callFunction(target, argCount int) error {
 }
 
 func (vm *VM) callFunctionValue(callee Value, argCount int) error {
-	target := int(callee.num)
-	code := vm.module.Code
 	if argCount < 0 {
 		return fmt.Errorf("negative arg count for CALL: %d", argCount)
 	}
@@ -2867,11 +2882,74 @@ func (vm *VM) callFunctionValue(callee Value, argCount int) error {
 	if base < 0 {
 		return fmt.Errorf("call requires %d args but stack has %d", argCount, len(vm.stack))
 	}
+	callLimit := vm.maxCalls
+	if callLimit <= 0 {
+		callLimit = maxCallDepth
+	}
+	if len(vm.frames) >= callLimit {
+		return errors.New("call stack overflow")
+	}
+	if callee.cl != nil && callee.cl.native != nil {
+		args := make([]Value, argCount)
+		copy(args, vm.stack[base:base+argCount])
+		vm.stack = vm.stack[:base]
+		res, err := callee.cl.native(vm, args)
+		if err != nil {
+			return err
+		}
+		if err := vm.accountValue(res); err != nil {
+			return err
+		}
+		return vm.push(res)
+	}
+	target := int(callee.num)
+	code := vm.module.Code
 	if target < 0 || target >= len(code) {
 		return fmt.Errorf("call target out of range: %d", target)
 	}
-	if len(vm.frames) >= maxCallDepth {
-		return errors.New("call stack overflow")
+	var hookArgs []Value
+	var hasAfterHooks bool
+	if len(vm.hooks) > 0 && len(vm.hooks[target]) > 0 {
+		before, replace, after := vm.collectActiveHooks(target)
+		if len(before) > 0 || len(replace) > 0 || len(after) > 0 {
+			args := make([]Value, argCount)
+			copy(args, vm.stack[base:base+argCount])
+			if len(before) > 0 {
+				var err error
+				args, err = vm.runBeforeHooks(before, target, args)
+				if err != nil {
+					return err
+				}
+				vm.stack = vm.stack[:base]
+				for _, a := range args {
+					if err := vm.push(a); err != nil {
+						return err
+					}
+				}
+				argCount = len(args)
+			}
+			if len(replace) > 0 {
+				vm.stack = vm.stack[:base]
+				ret, err := vm.runReplaceChain(replace, callee, target, args)
+				if err != nil {
+					return err
+				}
+				if len(after) > 0 {
+					ret, err = vm.runAfterHooks(after, target, -1, ret, args)
+					if err != nil {
+						return err
+					}
+				}
+				if err := vm.accountValue(ret); err != nil {
+					return err
+				}
+				return vm.push(ret)
+			}
+			if len(after) > 0 {
+				hookArgs = args
+				hasAfterHooks = true
+			}
+		}
 	}
 	info, hasInfo := vm.module.Functions[target]
 	if callee.cl != nil {
@@ -2920,15 +2998,17 @@ func (vm *VM) callFunctionValue(callee Value, argCount int) error {
 		frameName = callee.cl.fn.Name
 	}
 	frame := callFrame{
-		returnIP: vm.ip,
-		base:     base,
-		locals:   localCount,
-		name:     frameName,
-		arity:    argCount,
-		fnAddr:   target,
-		cl:       callee.cl,
-		callLine: vm.CurrentLine(),
-		callFile: vm.CurrentFile(),
+		returnIP:      vm.ip,
+		base:          base,
+		locals:        localCount,
+		name:          frameName,
+		arity:         argCount,
+		fnAddr:        target,
+		cl:            callee.cl,
+		callLine:      vm.CurrentLine(),
+		callFile:      vm.CurrentFile(),
+		hookArgs:      hookArgs,
+		hasAfterHooks: hasAfterHooks,
 	}
 	vm.frames = append(vm.frames, frame)
 	vm.ip = target
@@ -3350,6 +3430,61 @@ func (vm *VM) PrepareHandlerCall(name string, args []Value) error {
 
 // DispatchHandlerWithBudget invokes a handler with step/time budgets to prevent runaway execution.
 func (vm *VM) DispatchHandlerWithBudget(name string, args []Value, maxSteps int, maxDuration time.Duration) (Value, error) {
+	if len(vm.hooks) > 0 {
+		if h, ok := vm.handlers[name]; ok && len(vm.hooks[h.info.Address]) > 0 {
+			fn := h.info
+			if fn.Variadic {
+				if len(args) < fn.Arity {
+					return Value{}, fmt.Errorf("handler %s expects at least %d args, got %d", name, fn.Arity, len(args))
+				}
+			} else if fn.Arity != len(args) {
+				return Value{}, fmt.Errorf("handler %s expects %d args, got %d", name, fn.Arity, len(args))
+			}
+			vm.halted = false
+			vm.yielded = false
+			vm.closeUpvalues(0)
+			vm.frames = vm.frames[:0]
+			vm.stack = vm.stack[:0]
+			vm.rootLocals = 0
+			vm.ip = len(vm.module.Code)
+
+			prevActive := vm.budgetActive
+			prevSteps := vm.activeSteps
+			prevMaxSteps := vm.activeMaxStp
+			prevStart := vm.activeStart
+			prevMaxDur := vm.activeMaxDur
+			vm.budgetActive = true
+			vm.activeSteps = 0
+			vm.activeMaxStp = maxSteps
+			vm.activeStart = time.Now()
+			vm.activeMaxDur = maxDuration
+			defer func() {
+				vm.budgetActive = prevActive
+				vm.activeSteps = prevSteps
+				vm.activeMaxStp = prevMaxSteps
+				vm.activeStart = prevStart
+				vm.activeMaxDur = prevMaxDur
+			}()
+
+			for _, a := range args {
+				if err := vm.push(a); err != nil {
+					return Value{}, err
+				}
+			}
+			if err := vm.callFunctionValue(h.fn, len(args)); err != nil {
+				return Value{}, err
+			}
+			if len(vm.frames) > 0 {
+				if err := vm.runActiveBudget(); err != nil && !errors.Is(err, ErrYielded) {
+					return Value{}, err
+				}
+			}
+			if len(vm.stack) == 0 {
+				return Nil(), nil
+			}
+			return vm.stack[len(vm.stack)-1], nil
+		}
+	}
 	if err := vm.PrepareHandlerCall(name, args); err != nil {
 		return Value{}, err
 	}
@@ -3360,6 +3495,37 @@ func (vm *VM) DispatchHandlerWithBudget(name string, args []Value, maxSteps int,
 		return Nil(), nil
 	}
 	return vm.stack[len(vm.stack)-1], nil
+}
+
+func (vm *VM) runActiveBudget() error {
+	for !vm.halted {
+		if vm.yielded {
+			if vm.sleepUntil.IsZero() || !time.Now().Before(vm.sleepUntil) {
+				vm.yielded = false
+				vm.sleepUntil = time.Time{}
+			} else {
+				return ErrYielded
+			}
+		}
+		if vm.activeMaxStp > 0 && vm.activeSteps >= vm.activeMaxStp {
+			return ErrStepBudgetExceeded
+		}
+		if vm.activeMaxDur > 0 && vm.activeSteps&255 == 0 && time.Since(vm.activeStart) >= vm.activeMaxDur {
+			return ErrTimeBudgetExceeded
+		}
+		if err := vm.Step(); err != nil {
+			if isUncatchable(err) {
+				return err
+			}
+			if vm.handleException(err) {
+				vm.activeSteps++
+				continue
+			}
+			return err
+		}
+		vm.activeSteps++
+	}
+	return nil
 }
 
 // DispatchEvent invokes all listeners registered via on(name, fn) using default VM budgets.

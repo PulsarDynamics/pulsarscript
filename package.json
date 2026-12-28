@@ -1,6 +1,6 @@
 {
   "name": "pulsarscript",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "module": "index.ts",
   "type": "module",
   "scripts": {
@@ -16,6 +16,7 @@
     "fmt": "bun run fmt.ts",
     "lint": "bun run lint.ts",
     "lsp": "bun run lsp/server.ts",
+    "build:vscode": "bun run scripts/build-vscode.ts",
     "build:wasm": "bun run scripts/build-wasm.ts",
     "build:vault": "bun run compile.ts -s examples/apps/pulsar-vault/scripts/main.puls examples/apps/pulsar-vault/scripts/main.json",
     "app:vault": "bun run examples/apps/pulsar-vault/server.ts",

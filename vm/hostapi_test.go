@@ -147,3 +147,25 @@ func TestRunHasDefaultBudget(t *testing.T) {
 		t.Errorf("unexpected defaults %+v", d)
 	}
 }
+
+func TestHostAPIJSON(t *testing.T) {
+	raw := HostAPIJSON()
+	if raw == "" {
+		t.Fatal("HostAPIJSON() returned empty string")
+	}
+	parsed, err := ParseJSON([]byte(raw))
+	if err != nil {
+		t.Fatalf("ParseJSON(HostAPIJSON()) failed: %v", err)
+	}
+	root, ok := parsed.(map[string]any)
+	if !ok {
+		t.Fatalf("HostAPIJSON() root is %T, want map[string]any", parsed)
+	}
+	fns, ok := root["functions"].([]any)
+	if !ok {
+		t.Fatalf("HostAPIJSON() missing functions array")
+	}
+	if len(fns) != len(HostFunctionNames("")) {
+		t.Errorf("HostAPIJSON() has %d functions, HostFunctionNames(\"\") has %d", len(fns), len(HostFunctionNames("")))
+	}
+}

@@ -301,6 +301,16 @@ export class Parser {
             this.consume(TokenType.SEMICOLON, `Expect ';' after '${keyword.lexeme}'.`);
             return new BreakStmt(keyword, keyword.type === TokenType.CONTINUE);
         }
+        if (
+            this.check(TokenType.IDENTIFIER)
+            && this.peek().lexeme === "let"
+            && this.peekAt(1).type === TokenType.IDENTIFIER
+        ) {
+            throw this.error(
+                this.peek(),
+                `Unexpected 'let' before '${this.peekAt(1).lexeme}'. PulsarScript uses 'var' or 'const' for variable declarations.`
+            );
+        }
 
         return this.expressionStatement();
     }
@@ -723,6 +733,29 @@ export class Parser {
             return new ObjectExpr(properties, this.previous().line);
         }
 
+        if (this.current > 0 && this.peek().type === TokenType.GREATER && this.previous().type === TokenType.EQUAL) {
+            throw this.error(
+                this.peek(),
+                "Expect expression. Arrow functions ('=>') are not supported; use 'function(...) { ... }' instead."
+            );
+        }
+        if (this.current > 0 && this.peek().type === TokenType.PLUS && this.previous().type === TokenType.PLUS) {
+            throw this.error(
+                this.peek(),
+                "Expect expression. '++' is not supported; use '+= 1' instead."
+            );
+        }
+        if (
+            this.current >= 2
+            && this.previous().type === TokenType.MINUS
+            && this.tokens[this.current - 2].type === TokenType.MINUS
+            && (this.peek().type === TokenType.SEMICOLON || this.peek().type === TokenType.RIGHT_PAREN)
+        ) {
+            throw this.error(
+                this.peek(),
+                "Expect expression. '--' is not supported; use '-= 1' instead."
+            );
+        }
         throw this.error(this.peek(), "Expect expression.");
     }
 
@@ -810,11 +843,17 @@ export class Parser {
                 case TokenType.AT:
                 case TokenType.FUNCTION:
                 case TokenType.VAR:
+                case TokenType.CONST:
+                case TokenType.IMPORT:
+                case TokenType.EXPORT:
                 case TokenType.FOR:
                 case TokenType.IF:
                 case TokenType.WHILE:
                 case TokenType.PRINT:
                 case TokenType.RETURN:
+                case TokenType.TRY:
+                case TokenType.BREAK:
+                case TokenType.CONTINUE:
                     return;
             }
 
@@ -827,6 +866,8 @@ export class ParseError extends Error {
     token: Token;
     /** Every syntax error in the source, in order; set on the error thrown by Parser.parse(). */
     errors: ParseError[] = [];
+    /** Map of display filename to source text when linking multiple modules. */
+    fileSources?: Record<string, string>;
 
     constructor(token: Token, message: string) {
         super(message);

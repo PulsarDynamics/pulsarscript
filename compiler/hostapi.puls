@@ -1,0 +1,80 @@
+// Dynamic host-API registry loader and arity validation (SPEC §8).
+
+export function loadHostRegistry(hostApiJsonText) {
+  var root = jsonParse(hostApiJsonText);
+  assert(
+    typeOf(root) == "object" && typeOf(root.functions) == "array",
+    "loadHostRegistry: invalid hostapi.json"
+  );
+
+  var byName = {};
+  var list = [];
+  var rawFns = root.functions;
+
+  for (var i = 0; i < len(rawFns); i += 1) {
+    var f = rawFns[i];
+    var minArgs = 0;
+    var maxArgs = 0;
+    var isVariadic = false;
+    var params = objHas(f, "params") && typeOf(f.params) == "array" ? f.params : [];
+
+    for (var j = 0; j < len(params); j += 1) {
+      var p = params[j];
+      if (objGet(p, "variadic") == true) {
+        var minExtra = objHas(p, "min") && p.min != nil ? p.min : 0;
+        minArgs += minExtra;
+        maxArgs = -1;
+        isVariadic = true;
+      } else {
+        if (objGet(p, "optional") != true) {
+          minArgs += 1;
+        }
+        maxArgs += 1;
+      }
+    }
+
+    var entry = {
+      name: f.name,
+      provider: f.provider,
+      capability: objGet(f, "capability"),
+      deprecated: objGet(f, "deprecated"),
+      params: params,
+      returns: objGet(f, "returns"),
+      doc: objHas(f, "doc") && f.doc != nil ? f.doc : "",
+      min: minArgs,
+      max: maxArgs,
+      variadic: isVariadic
+    };
+    byName[f.name] = entry;
+    list[len(list)] = entry;
+  }
+
+  return { version: root.version, byName: byName, list: list };
+}
+
+export function lookupHostFunction(registry, name) {
+  return objHas(registry.byName, name) ? objGet(registry.byName, name) : nil;
+}
+
+export function arityRange(fn) {
+  return { min: fn.min, max: fn.max };
+}
+
+function pluralArgs(n) {
+  return n == 1 ? "1 argument" : string(n) + " arguments";
+}
+
+export function arityError(fn, got) {
+  if (got >= fn.min && (fn.max < 0 || got <= fn.max)) {
+    return nil;
+  }
+  var expected = "";
+  if (fn.min == fn.max) {
+    expected = pluralArgs(fn.min);
+  } else if (fn.max < 0) {
+    expected = "at least " + pluralArgs(fn.min);
+  } else {
+    expected = string(fn.min) + " to " + pluralArgs(fn.max);
+  }
+  return fn.name + ": expected " + expected + " but got " + string(got) + ".";
+}

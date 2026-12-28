@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
 import { Lexer } from "./Lexer";
-import { Parser } from "./Parser";
+import { ParseError, Parser } from "./Parser";
 import { SemanticError } from "./SemanticAnalyzer";
 import { Assign } from "./classes/Assign";
 import { Binary } from "./classes/Binary";
@@ -43,6 +43,7 @@ export interface LinkOptions {
 export interface LinkedProgram {
   statements: Stmt[];
   sources: string[];
+  fileSources: Record<string, string>;
 }
 
 interface ExportTarget {
@@ -77,6 +78,7 @@ export function linkModule(entryPath: string, opts: LinkOptions = {}): LinkedPro
   const visiting = new Set<string>();
   const loaded = new Map<string, ParsedModule>();
   const postOrderDeps: ParsedModule[] = [];
+  const fileSources: Record<string, string> = {};
   let entryMod: ParsedModule | null = null;
   let nextDepIdx = 1;
 
@@ -113,15 +115,17 @@ export function linkModule(entryPath: string, opts: LinkOptions = {}): LinkedPro
       }
     }
 
-    const tokens = new Lexer(src).scanTokens();
-    const statements = new Parser(tokens).parse();
-
     const isEntry = absPath === entryAbs;
     const displayName = virtual
       ? absPath
       : isEntry
         ? basename(entryAbs)
         : relative(entryDir, absPath).replace(/\\/g, "/");
+    fileSources[displayName] = src;
+
+    const tokens = new Lexer(src, displayName).scanTokens();
+    const statements = new Parser(tokens).parse();
+
     const mod: ParsedModule = {
       absPath,
       displayName,
@@ -250,20 +254,27 @@ export function linkModule(entryPath: string, opts: LinkOptions = {}): LinkedPro
     return mod;
   }
 
-  load(entryAbs, null);
-  const modulesInInitOrder = [...postOrderDeps, entryMod!];
-  const sources: string[] = [entryMod!.displayName];
-  for (const dep of postOrderDeps) {
-    sources[dep.sourceIndex] = dep.displayName;
-  }
+  try {
+    load(entryAbs, null);
+    const modulesInInitOrder = [...postOrderDeps, entryMod!];
+    const sources: string[] = [entryMod!.displayName];
+    for (const dep of postOrderDeps) {
+      sources[dep.sourceIndex] = dep.displayName;
+    }
 
-  const allStatements: Stmt[] = [];
-  for (const mod of modulesInInitOrder) {
-    const rewritten = rewriteModuleStatements(mod);
-    allStatements.push(...rewritten);
-  }
+    const allStatements: Stmt[] = [];
+    for (const mod of modulesInInitOrder) {
+      const rewritten = rewriteModuleStatements(mod);
+      allStatements.push(...rewritten);
+    }
 
-  return { statements: allStatements, sources };
+    return { statements: allStatements, sources, fileSources };
+  } catch (err) {
+    if (err instanceof ParseError || err instanceof SemanticError) {
+      err.fileSources = fileSources;
+    }
+    throw err;
+  }
 }
 
 function assertNoNestedModuleStmts(stmt: Stmt, insideNested: boolean): void {
@@ -301,7 +312,8 @@ function assertNoNestedModuleStmts(stmt: Stmt, insideNested: boolean): void {
 }
 
 function rewriteTokenName(tok: Token, newName: string): Token {
-  return { ...tok, lexeme: newName };
+  if (newName === tok.lexeme) return tok;
+  return { ...tok, lexeme: newName, originalLexeme: tok.originalLexeme ?? tok.lexeme };
 }
 
 function rootTargetVariable(expr: Expr): Variable | null {
@@ -411,6 +423,7 @@ function rewriteModuleStatements(mod: ParsedModule): Stmt[] {
 
   const rewriteStmt = (stmt: Stmt, isTopLevel: boolean): void => {
     (stmt as any).sourceIndex = mod.sourceIndex;
+    (stmt as any).file = mod.displayName;
     if (stmt instanceof ExpressionStmt) {
       rewriteExpr(stmt.expression);
     } else if (stmt instanceof PrintStmt) {

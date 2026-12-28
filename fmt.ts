@@ -34,7 +34,11 @@ if (useStdin) {
     process.exit(0);
   } catch (err: unknown) {
     if (err instanceof ParseError) {
-      console.error(new ErrorReporter(src).formatError(err.token, err.message, "Parse"));
+      const reporter = new ErrorReporter(src);
+      const list = err.errors && err.errors.length > 0 ? err.errors : [err];
+      for (const e of list) {
+        console.error(reporter.formatError(e.token, e.message, "Parse"));
+      }
       process.exit(1);
     }
     throw err;
@@ -49,7 +53,11 @@ for (const file of files) {
     formatted = formatPulsarScript(src);
   } catch (err: unknown) {
     if (err instanceof ParseError) {
-      console.error(`${file}: ${new ErrorReporter(src).formatError(err.token, err.message, "Parse")}`);
+      const reporter = new ErrorReporter(src, file);
+      const list = err.errors && err.errors.length > 0 ? err.errors : [err];
+      for (const e of list) {
+        console.error(reporter.formatError(e.token, e.message, "Parse"));
+      }
       process.exit(1);
     }
     throw err;

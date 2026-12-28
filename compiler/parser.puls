@@ -1,0 +1,1137 @@
+// PulsarScript Pratt / recursive-descent parser matching Parser.ts (SPEC §1-§5).
+
+import { TT } from "./tokens.puls";
+import { tokenizeWithFile } from "./lexer.puls";
+import { makeExpressionStmt, makePrintStmt, makeVarStmt, makeBlockStmt, makeIfStmt, makeWhileStmt, makeForStmt, makeForOfStmt, makeBreakStmt, makeFunctionStmt, makeReturnStmt, makeTryCatchStmt, makeImportStmt, makeExportStmt, makeLiteralExpr, makeUnaryExpr, makeBinaryExpr, makeGroupingExpr, makeVariableExpr, makeAssignExpr, makeCallExpr, makeArrayExpr, makeObjectExpr, makeIndexExpr, makeSetIndexExpr, makeTernaryExpr, makeTemplateLiteralExpr, makeFunctionExpr, makeDecorator } from "./ast.puls";
+
+var P_TOKENS = [];
+var P_LEN = 0;
+var P_CUR = 0;
+var P_ERRORS = [];
+var P_ABORT = false;
+
+function peek() {
+  return P_TOKENS[P_CUR];
+}
+
+function peekAt(offset) {
+  var idx = P_CUR + offset;
+  return idx < P_LEN ? P_TOKENS[idx] : P_TOKENS[P_LEN - 1];
+}
+
+function previous() {
+  return P_TOKENS[P_CUR - 1];
+}
+
+function isAtEnd() {
+  return peek().type == TT.EOF;
+}
+
+function check(tokType) {
+  if (isAtEnd()) {
+    return false;
+  }
+  return peek().type == tokType;
+}
+
+function advance() {
+  if (!isAtEnd()) {
+    P_CUR += 1;
+  }
+  return previous();
+}
+
+function match1(t1) {
+  if (check(t1)) {
+    advance();
+    return true;
+  }
+  return false;
+}
+
+function match2(t1, t2) {
+  if (check(t1) || check(t2)) {
+    advance();
+    return true;
+  }
+  return false;
+}
+
+function match3(t1, t2, t3) {
+  if (check(t1) || check(t2) || check(t3)) {
+    advance();
+    return true;
+  }
+  return false;
+}
+
+function matchAssignOp() {
+  if (check(TT.EQUAL) || check(TT.PLUS_EQUAL) || check(TT.MINUS_EQUAL) || check(TT.STAR_EQUAL) || check(TT.SLASH_EQUAL) || check(TT.PERCENT_EQUAL)) {
+    advance();
+    return true;
+  }
+  return false;
+}
+
+function recordError(tok, message) {
+  P_ERRORS[len(P_ERRORS)] = {
+    kind: "parse",
+    token: tok,
+    file: tok != nil && objHas(tok, "file") ? tok.file : nil,
+    line: tok != nil && tok.line != nil ? tok.line : 0,
+    column: tok != nil && tok.column != nil ? tok.column : 0,
+    message: message
+  };
+}
+
+function abortError(tok, message) {
+  recordError(tok, message);
+  P_ABORT = true;
+}
+
+function consume(tokType, message) {
+  if (check(tokType)) {
+    return advance();
+  }
+  abortError(peek(), message);
+  return nil;
+}
+
+function matchContextualKeyword(word) {
+  if (check(TT.IDENTIFIER) && peek().lexeme == word) {
+    advance();
+    return true;
+  }
+  return false;
+}
+
+function consumeContextualKeyword(word, message) {
+  if (check(TT.IDENTIFIER) && peek().lexeme == word) {
+    return advance();
+  }
+  abortError(peek(), message);
+  return nil;
+}
+
+function withLine(line, node, startOffset) {
+  if (node == nil) {
+    return nil;
+  }
+  if (!objHas(node, "line") || node.line == nil) {
+    node.line = line;
+  }
+  if (startOffset != nil && (!objHas(node, "startOffset") || node.startOffset == nil)) {
+    node.startOffset = startOffset;
+  }
+  var endIdx = P_CUR - 1;
+  if (endIdx < 0) {
+    endIdx = 0;
+  }
+  var endTok = P_TOKENS[endIdx];
+  if (endTok != nil) {
+    if ((!objHas(node, "endOffset") || node.endOffset == nil) && objHas(endTok, "endOffset") && endTok.endOffset != nil) {
+      node.endOffset = endTok.endOffset;
+    }
+    if (!objHas(node, "endLine") || node.endLine == nil) {
+      node.endLine = objHas(endTok, "endLine") && endTok.endLine != nil ? endTok.endLine : endTok.line;
+    }
+  }
+  return node;
+}
+
+function synchronize() {
+  advance();
+  while (!isAtEnd()) {
+    if (previous().type == TT.SEMICOLON) {
+      return;
+    }
+    var t = peek().type;
+    if (t == TT.AT || t == TT.FUNCTION || t == TT.VAR || t == TT.CONST || t == TT.IMPORT || t == TT.EXPORT || t == TT.FOR || t == TT.IF || t == TT.WHILE || t == TT.PRINT || t == TT.RETURN || t == TT.TRY || t == TT.BREAK || t == TT.CONTINUE) {
+      return;
+    }
+    advance();
+  }
+}
+
+function compoundBaseType(assignType) {
+  if (assignType == TT.PLUS_EQUAL) {
+    return TT.PLUS;
+  }
+  if (assignType == TT.MINUS_EQUAL) {
+    return TT.MINUS;
+  }
+  if (assignType == TT.STAR_EQUAL) {
+    return TT.STAR;
+  }
+  if (assignType == TT.SLASH_EQUAL) {
+    return TT.SLASH;
+  }
+  return TT.PERCENT;
+}
+
+function makeCompoundOpToken(eqTok) {
+  var baseType = compoundBaseType(eqTok.type);
+  var opLex = substr(eqTok.lexeme, 0, len(eqTok.lexeme) - 1);
+  return objMerge(eqTok, { type: baseType, lexeme: opLex });
+}
+
+function finishCall(callee) {
+  var args = [];
+  if (!check(TT.RIGHT_PAREN)) {
+    var parsingArgs = true;
+    while (parsingArgs && !P_ABORT) {
+      if (len(args) >= 255) {
+        recordError(peek(), "Can't have more than 255 arguments.");
+      }
+      var argExpr = parseExpression(true);
+      if (P_ABORT) {
+        return nil;
+      }
+      args[len(args)] = argExpr;
+      parsingArgs = match1(TT.COMMA);
+    }
+  }
+  var paren = consume(TT.RIGHT_PAREN, "Expect ')' after arguments.");
+  if (P_ABORT) {
+    return nil;
+  }
+  return makeCallExpr(callee, paren, args);
+}
+
+function parseParameterList() {
+  var params = [];
+  var restParam = nil;
+  if (!check(TT.RIGHT_PAREN)) {
+    var more = true;
+    while (more && !P_ABORT) {
+      if (len(params) + (restParam != nil ? 1 : 0) >= 255) {
+        recordError(peek(), "Can't have more than 255 parameters.");
+      }
+      if (match1(TT.DOT_DOT_DOT)) {
+        var rest = consume(TT.IDENTIFIER, "Expect rest parameter name after '...'.");
+        if (P_ABORT) {
+          return nil;
+        }
+        if (restParam != nil) {
+          recordError(rest, "Rest parameter must be the last parameter.");
+        } else {
+          restParam = rest;
+        }
+        if (check(TT.COMMA)) {
+          recordError(peek(), "Rest parameter must be the last parameter.");
+        }
+      } else {
+        if (restParam != nil) {
+          recordError(peek(), "Rest parameter must be the last parameter.");
+        }
+        var pName = consume(TT.IDENTIFIER, "Expect parameter name.");
+        if (P_ABORT) {
+          return nil;
+        }
+        params[len(params)] = pName;
+      }
+      more = match1(TT.COMMA);
+    }
+  }
+  consume(TT.RIGHT_PAREN, "Expect ')' after parameters.");
+  if (P_ABORT) {
+    return nil;
+  }
+  return { params: params, restParam: restParam };
+}
+
+function parsePrimary() {
+  var line = peek().line;
+  var node = nil;
+
+  if (match1(TT.FALSE)) {
+    node = makeLiteralExpr(false, nil, false);
+  } else if (match1(TT.TRUE)) {
+    node = makeLiteralExpr(true, nil, false);
+  } else if (match1(TT.NIL)) {
+    node = makeLiteralExpr(nil, nil, false);
+  } else if (match3(TT.NUMBER, TT.STRING, TT.TEMPLATE_STRING)) {
+    var prev = previous();
+    node = makeLiteralExpr(prev.literal, prev.lexeme, prev.type == TT.TEMPLATE_STRING);
+  } else if (match1(TT.TEMPLATE_HEAD)) {
+    var head = previous();
+    var parts = [withLine(head.line, makeLiteralExpr(head.literal, head.lexeme, true), nil)];
+    while (!P_ABORT) {
+      var partExpr = parseExpression(true);
+      if (P_ABORT) {
+        return nil;
+      }
+      parts[len(parts)] = partExpr;
+      if (match1(TT.TEMPLATE_MIDDLE)) {
+        var mid = previous();
+        parts[len(parts)] = withLine(mid.line, makeLiteralExpr(mid.literal, mid.lexeme, true), nil);
+        continue;
+      }
+      var tail = consume(TT.TEMPLATE_TAIL, "Expect '}' after template expression.");
+      if (P_ABORT) {
+        return nil;
+      }
+      parts[len(parts)] = withLine(tail.line, makeLiteralExpr(tail.literal, tail.lexeme, true), nil);
+      break;
+    }
+    node = makeTemplateLiteralExpr(parts, head);
+  } else if (match1(TT.FUNCTION)) {
+    var keyword = previous();
+    var fnName = check(TT.IDENTIFIER) ? advance() : nil;
+    consume(TT.LEFT_PAREN, "Expect '(' after function.");
+    if (P_ABORT) {
+      return nil;
+    }
+    var sig = parseParameterList();
+    if (P_ABORT) {
+      return nil;
+    }
+    consume(TT.LEFT_BRACE, "Expect '{' before function body.");
+    if (P_ABORT) {
+      return nil;
+    }
+    var fnBody = parseBlock();
+    if (P_ABORT) {
+      return nil;
+    }
+    var endTok = previous();
+    node = makeFunctionExpr(keyword, fnName, sig.params, fnBody, endTok.line, endTok.endOffset, sig.restParam);
+  } else if (match1(TT.IDENTIFIER)) {
+    node = makeVariableExpr(previous());
+  } else if (match1(TT.LEFT_PAREN)) {
+    var inner = parseExpression(true);
+    if (P_ABORT) {
+      return nil;
+    }
+    consume(TT.RIGHT_PAREN, "Expect ')' after expression.");
+    if (P_ABORT) {
+      return nil;
+    }
+    node = makeGroupingExpr(inner);
+  } else if (match1(TT.LEFT_BRACKET)) {
+    var elements = [];
+    if (!check(TT.RIGHT_BRACKET)) {
+      var moreElems = true;
+      while (moreElems && !P_ABORT) {
+        var el = parseExpression(true);
+        if (P_ABORT) {
+          return nil;
+        }
+        elements[len(elements)] = el;
+        moreElems = match1(TT.COMMA);
+      }
+    }
+    consume(TT.RIGHT_BRACKET, "Expect ']' after array elements.");
+    if (P_ABORT) {
+      return nil;
+    }
+    node = makeArrayExpr(elements, previous().line);
+  } else if (match1(TT.LEFT_BRACE)) {
+    var properties = [];
+    if (!check(TT.RIGHT_BRACE)) {
+      var moreProps = true;
+      while (moreProps && !P_ABORT) {
+        var propKey = "";
+        var keyTok = nil;
+        var quoted = false;
+        if (match1(TT.IDENTIFIER)) {
+          keyTok = previous();
+          propKey = keyTok.lexeme;
+        } else if (match1(TT.STRING)) {
+          keyTok = previous();
+          propKey = keyTok.literal;
+          quoted = true;
+        } else {
+          abortError(peek(), "Expect property name.");
+          return nil;
+        }
+        consume(TT.COLON, "Expect ':' after property name.");
+        if (P_ABORT) {
+          return nil;
+        }
+        var propVal = parseExpression(true);
+        if (P_ABORT) {
+          return nil;
+        }
+        properties[len(properties)] = { key: propKey, value: propVal, keyToken: keyTok, quoted: quoted };
+        moreProps = match1(TT.COMMA);
+      }
+    }
+    consume(TT.RIGHT_BRACE, "Expect '}' after object properties.");
+    if (P_ABORT) {
+      return nil;
+    }
+    node = makeObjectExpr(properties, previous().line);
+  } else {
+    if (P_CUR > 0 && peek().type == TT.GREATER && previous().type == TT.EQUAL) {
+      abortError(
+        peek(),
+        "Expect expression. Arrow functions ('=>') are not supported; use 'function(...) { ... }' instead."
+      );
+      return nil;
+    }
+    if (P_CUR > 0 && peek().type == TT.PLUS && previous().type == TT.PLUS) {
+      abortError(peek(), "Expect expression. '++' is not supported; use '+= 1' instead.");
+      return nil;
+    }
+    if (P_CUR >= 2 && previous().type == TT.MINUS && P_TOKENS[P_CUR - 2].type == TT.MINUS && (peek().type == TT.SEMICOLON || peek().type == TT.RIGHT_PAREN)) {
+      abortError(peek(), "Expect expression. '--' is not supported; use '-= 1' instead.");
+      return nil;
+    }
+    abortError(peek(), "Expect expression.");
+    return nil;
+  }
+
+  return withLine(line, node, nil);
+}
+
+function parseUnary() {
+  if (match2(TT.BANG, TT.MINUS)) {
+    var op = previous();
+    var right = parseUnary();
+    if (P_ABORT) {
+      return nil;
+    }
+    return makeUnaryExpr(op, right);
+  }
+
+  var expr = parsePrimary();
+  while (!P_ABORT) {
+    if (match1(TT.LEFT_PAREN)) {
+      expr = finishCall(expr);
+    } else if (match1(TT.LEFT_BRACKET)) {
+      var bracket = previous();
+      var indexExpr = parseExpression(true);
+      if (P_ABORT) {
+        return nil;
+      }
+      consume(TT.RIGHT_BRACKET, "Expect ']' after index.");
+      if (P_ABORT) {
+        return nil;
+      }
+      expr = makeIndexExpr(expr, indexExpr, bracket, false);
+    } else if (match1(TT.DOT)) {
+      var dot = previous();
+      var propName = consume(TT.IDENTIFIER, "Expect property name after '.'.");
+      if (P_ABORT) {
+        return nil;
+      }
+      var propKey = withLine(propName.line, makeLiteralExpr(propName.lexeme, nil, false), nil);
+      expr = makeIndexExpr(expr, propKey, dot, true);
+    } else {
+      break;
+    }
+  }
+  return expr;
+}
+
+function binaryPrec(tokType) {
+  if (tokType == TT.OR) {
+    return 3;
+  }
+  if (tokType == TT.AND) {
+    return 4;
+  }
+  if (tokType == TT.EQUAL_EQUAL || tokType == TT.BANG_EQUAL) {
+    return 5;
+  }
+  if (tokType == TT.GREATER || tokType == TT.GREATER_EQUAL || tokType == TT.LESS || tokType == TT.LESS_EQUAL) {
+    return 6;
+  }
+  if (tokType == TT.PLUS || tokType == TT.MINUS) {
+    return 7;
+  }
+  if (tokType == TT.STAR || tokType == TT.SLASH || tokType == TT.PERCENT) {
+    return 8;
+  }
+  return 0;
+}
+
+function parseBinary(minPrec) {
+  var left = parseUnary();
+  while (!P_ABORT) {
+    var prec = binaryPrec(peek().type);
+    if (prec < minPrec) {
+      break;
+    }
+    var op = advance();
+    var right = parseBinary(prec + 1);
+    if (P_ABORT) {
+      return left;
+    }
+    left = makeBinaryExpr(left, op, right);
+  }
+  return left;
+}
+
+function parseExpression(allowAssign) {
+  var expr = parseBinary(3);
+  if (P_ABORT) {
+    return expr;
+  }
+  if (match1(TT.QUESTION)) {
+    var question = previous();
+    var thenBranch = parseExpression(true);
+    if (P_ABORT) {
+      return expr;
+    }
+    consume(TT.COLON, "Expect ':' after ternary branch.");
+    if (P_ABORT) {
+      return expr;
+    }
+    var elseBranch = parseExpression(false);
+    if (P_ABORT) {
+      return expr;
+    }
+    expr = makeTernaryExpr(expr, question, thenBranch, elseBranch);
+  }
+  if (allowAssign && matchAssignOp()) {
+    var equals = previous();
+    var rawValue = parseExpression(true);
+    if (P_ABORT) {
+      return expr;
+    }
+    if (expr.kind == "Variable") {
+      var val = rawValue;
+      var compoundOp = nil;
+      var compoundRhs = nil;
+      if (equals.type != TT.EQUAL) {
+        var opTok = makeCompoundOpToken(equals);
+        val = makeBinaryExpr(expr, opTok, rawValue);
+        compoundOp = equals.lexeme;
+        compoundRhs = rawValue;
+      }
+      return makeAssignExpr(expr.name, val, compoundOp, compoundRhs);
+    }
+    if (expr.kind == "IndexExpr") {
+      var setOp = equals.type != TT.EQUAL ? makeCompoundOpToken(equals) : nil;
+      return makeSetIndexExpr(expr, rawValue, equals, setOp);
+    }
+    recordError(equals, "Invalid assignment target.");
+  }
+  return expr;
+}
+
+function parseBlock() {
+  var stmts = [];
+  while (!check(TT.RIGHT_BRACE) && !isAtEnd()) {
+    stmts[len(stmts)] = parseDeclaration();
+  }
+  consume(TT.RIGHT_BRACE, "Expect '}' after block.");
+  return stmts;
+}
+
+function parseExpressionStatement() {
+  var expr = parseExpression(true);
+  if (P_ABORT) {
+    return nil;
+  }
+  consume(TT.SEMICOLON, "Expect ';' after expression.");
+  if (P_ABORT) {
+    return nil;
+  }
+  return makeExpressionStmt(expr, nil);
+}
+
+function parsePrintStatement() {
+  var value = parseExpression(true);
+  if (P_ABORT) {
+    return nil;
+  }
+  consume(TT.SEMICOLON, "Expect ';' after value.");
+  if (P_ABORT) {
+    return nil;
+  }
+  return makePrintStmt(value, nil);
+}
+
+function parseIfStatement() {
+  consume(TT.LEFT_PAREN, "Expect '(' after 'if'.");
+  if (P_ABORT) {
+    return nil;
+  }
+  var cond = parseExpression(true);
+  if (P_ABORT) {
+    return nil;
+  }
+  consume(TT.RIGHT_PAREN, "Expect ')' after if condition.");
+  if (P_ABORT) {
+    return nil;
+  }
+  var thenBranch = parseStatement();
+  if (P_ABORT) {
+    return nil;
+  }
+  var elseBranch = nil;
+  if (match1(TT.ELSE)) {
+    elseBranch = parseStatement();
+    if (P_ABORT) {
+      return nil;
+    }
+  }
+  return makeIfStmt(cond, thenBranch, elseBranch);
+}
+
+function parseWhileStatement() {
+  consume(TT.LEFT_PAREN, "Expect '(' after 'while'.");
+  if (P_ABORT) {
+    return nil;
+  }
+  var cond = parseExpression(true);
+  if (P_ABORT) {
+    return nil;
+  }
+  consume(TT.RIGHT_PAREN, "Expect ')' after condition.");
+  if (P_ABORT) {
+    return nil;
+  }
+  var body = parseStatement();
+  if (P_ABORT) {
+    return nil;
+  }
+  return makeWhileStmt(cond, body);
+}
+
+function parseForStatement() {
+  consume(TT.LEFT_PAREN, "Expect '(' after 'for'.");
+  if (P_ABORT) {
+    return nil;
+  }
+
+  if ((check(TT.VAR) || check(TT.CONST)) && peekAt(1).type == TT.IDENTIFIER && peekAt(2).type == TT.IDENTIFIER && peekAt(2).lexeme == "of") {
+    var isConst = advance().type == TT.CONST;
+    var iterName = advance();
+    advance();
+    var iterable = parseExpression(true);
+    if (P_ABORT) {
+      return nil;
+    }
+    consume(TT.RIGHT_PAREN, "Expect ')' after for-of clause.");
+    if (P_ABORT) {
+      return nil;
+    }
+    var ofBody = parseStatement();
+    if (P_ABORT) {
+      return nil;
+    }
+    return makeForOfStmt(iterName, isConst, iterable, ofBody);
+  }
+
+  var initializer = nil;
+  if (match1(TT.SEMICOLON)) {
+    initializer = nil;
+  } else if (match1(TT.VAR)) {
+    var varName = consume(TT.IDENTIFIER, "Expect variable name.");
+    if (P_ABORT) {
+      return nil;
+    }
+    var initExpr = nil;
+    if (match1(TT.EQUAL)) {
+      initExpr = parseExpression(true);
+      if (P_ABORT) {
+        return nil;
+      }
+    }
+    consume(TT.SEMICOLON, "Expect ';' after variable declaration.");
+    if (P_ABORT) {
+      return nil;
+    }
+    initializer = makeVarStmt(varName, initExpr, false, nil);
+  } else {
+    initializer = parseExpressionStatement();
+    if (P_ABORT) {
+      return nil;
+    }
+  }
+
+  var cond = nil;
+  if (!check(TT.SEMICOLON)) {
+    cond = parseExpression(true);
+    if (P_ABORT) {
+      return nil;
+    }
+  }
+  consume(TT.SEMICOLON, "Expect ';' after loop condition.");
+  if (P_ABORT) {
+    return nil;
+  }
+
+  var increment = nil;
+  if (!check(TT.RIGHT_PAREN)) {
+    increment = parseExpression(true);
+    if (P_ABORT) {
+      return nil;
+    }
+  }
+  consume(TT.RIGHT_PAREN, "Expect ')' after for clauses.");
+  if (P_ABORT) {
+    return nil;
+  }
+
+  var body = parseStatement();
+  if (P_ABORT) {
+    return nil;
+  }
+  return makeForStmt(initializer, cond, increment, body);
+}
+
+function parseTryCatchStatement() {
+  consume(TT.LEFT_BRACE, "Expect '{' after 'try'.");
+  if (P_ABORT) {
+    return nil;
+  }
+  var tryBlock = parseBlock();
+  if (P_ABORT) {
+    return nil;
+  }
+  var tryEndTok = previous();
+  var tryEndLine = tryEndTok.line;
+  var tryEndOffset = tryEndTok.endOffset;
+  var catchParam = nil;
+  var catchParamToken = nil;
+  var catchBlock = [];
+  var catchLine = nil;
+  var endLine = nil;
+  var endOffset = nil;
+
+  if (match1(TT.CATCH)) {
+    catchLine = previous().line;
+    if (match1(TT.LEFT_PAREN)) {
+      var ident = consume(TT.IDENTIFIER, "Expect identifier after 'catch('.");
+      if (P_ABORT) {
+        return nil;
+      }
+      catchParam = ident.lexeme;
+      catchParamToken = ident;
+      consume(TT.RIGHT_PAREN, "Expect ')' after catch parameter.");
+      if (P_ABORT) {
+        return nil;
+      }
+    }
+    consume(TT.LEFT_BRACE, "Expect '{' to start catch block.");
+    if (P_ABORT) {
+      return nil;
+    }
+    catchBlock = parseBlock();
+    if (P_ABORT) {
+      return nil;
+    }
+    var catchEndTok = previous();
+    endLine = catchEndTok.line;
+    endOffset = catchEndTok.endOffset;
+  } else {
+    recordError(peek(), "Expect 'catch' after try block.");
+  }
+
+  return makeTryCatchStmt(
+    tryBlock,
+    catchParam,
+    catchBlock,
+    catchParamToken,
+    tryEndLine,
+    tryEndOffset,
+    catchLine,
+    endLine,
+    endOffset
+  );
+}
+
+function parseReturnStatement() {
+  var keyword = previous();
+  var value = nil;
+  if (!check(TT.SEMICOLON)) {
+    value = parseExpression(true);
+    if (P_ABORT) {
+      return nil;
+    }
+  }
+  consume(TT.SEMICOLON, "Expect ';' after return value.");
+  if (P_ABORT) {
+    return nil;
+  }
+  return makeReturnStmt(keyword, value);
+}
+
+function parseStatement() {
+  var start = peek();
+  var stmt = nil;
+  if (match1(TT.PRINT)) {
+    stmt = parsePrintStatement();
+  } else if (match1(TT.IF)) {
+    stmt = parseIfStatement();
+  } else if (match1(TT.WHILE)) {
+    stmt = parseWhileStatement();
+  } else if (match1(TT.FOR)) {
+    stmt = parseForStatement();
+  } else if (match1(TT.LEFT_BRACE)) {
+    var stmts = parseBlock();
+    if (P_ABORT) {
+      return nil;
+    }
+    var endTok = previous();
+    stmt = makeBlockStmt(stmts, endTok.line, endTok.endOffset);
+  } else if (match1(TT.RETURN)) {
+    stmt = parseReturnStatement();
+  } else if (match1(TT.TRY)) {
+    stmt = parseTryCatchStatement();
+  } else if (match2(TT.BREAK, TT.CONTINUE)) {
+    var keyword = previous();
+    consume(TT.SEMICOLON, "Expect ';' after '" + keyword.lexeme + "'.");
+    if (P_ABORT) {
+      return nil;
+    }
+    stmt = makeBreakStmt(keyword, keyword.type == TT.CONTINUE);
+  } else if (check(TT.IDENTIFIER) && peek().lexeme == "let" && peekAt(1).type == TT.IDENTIFIER) {
+    abortError(
+      peek(),
+      "Unexpected 'let' before '" + peekAt(1).lexeme + "'. PulsarScript uses 'var' or 'const' for variable declarations."
+    );
+    return nil;
+  } else {
+    stmt = parseExpressionStatement();
+  }
+
+  if (P_ABORT) {
+    return nil;
+  }
+  return withLine(start.line, stmt, start.startOffset);
+}
+
+function parseDecorators() {
+  var decorators = [];
+  while (match1(TT.AT) && !P_ABORT) {
+    var at = previous();
+    var expr = nil;
+    if (match1(TT.LEFT_PAREN)) {
+      var inner = parseExpression(true);
+      if (P_ABORT) {
+        return nil;
+      }
+      consume(TT.RIGHT_PAREN, "Expect ')' after decorator expression.");
+      if (P_ABORT) {
+        return nil;
+      }
+      expr = withLine(at.line, makeGroupingExpr(inner), at.startOffset);
+    } else {
+      var ident = consume(TT.IDENTIFIER, "Expect decorator name after '@'.");
+      if (P_ABORT) {
+        return nil;
+      }
+      expr = withLine(ident.line, makeVariableExpr(ident), ident.startOffset);
+      while (!P_ABORT) {
+        if (match1(TT.DOT)) {
+          var dot = previous();
+          var prop = consume(TT.IDENTIFIER, "Expect property name after '.'.");
+          if (P_ABORT) {
+            return nil;
+          }
+          var propKey = withLine(prop.line, makeLiteralExpr(prop.lexeme, nil, false), prop.startOffset);
+          expr = makeIndexExpr(expr, propKey, dot, true);
+        } else if (match1(TT.LEFT_PAREN)) {
+          expr = finishCall(expr);
+          if (P_ABORT) {
+            return nil;
+          }
+        } else {
+          break;
+        }
+      }
+    }
+    var endTok = P_TOKENS[P_CUR > 0 ? P_CUR - 1 : 0];
+    var decEndOff = endTok != nil ? endTok.endOffset : nil;
+    decorators[len(decorators)] = makeDecorator(at, expr, decEndOff);
+  }
+  return decorators;
+}
+
+function parseFunction(kind, decorators) {
+  var fnName = consume(TT.IDENTIFIER, "Expect " + kind + " name.");
+  if (P_ABORT) {
+    return nil;
+  }
+  consume(TT.LEFT_PAREN, "Expect '(' after " + kind + " name.");
+  if (P_ABORT) {
+    return nil;
+  }
+  var sig = parseParameterList();
+  if (P_ABORT) {
+    return nil;
+  }
+  consume(TT.LEFT_BRACE, "Expect '{' before " + kind + " body.");
+  if (P_ABORT) {
+    return nil;
+  }
+  var fnBody = parseBlock();
+  if (P_ABORT) {
+    return nil;
+  }
+  var endTok = previous();
+  return makeFunctionStmt(
+    fnName,
+    sig.params,
+    fnBody,
+    endTok.line,
+    endTok.endOffset,
+    sig.restParam,
+    decorators
+  );
+}
+
+function parseVarDeclaration(isConst) {
+  var varName = consume(TT.IDENTIFIER, "Expect variable name.");
+  if (P_ABORT) {
+    return nil;
+  }
+  var initializer = nil;
+  if (match1(TT.EQUAL)) {
+    initializer = parseExpression(true);
+    if (P_ABORT) {
+      return nil;
+    }
+  }
+  if (isConst && initializer == nil) {
+    recordError(varName, "Constant '" + varName.lexeme + "' must be initialised.");
+  }
+  consume(TT.SEMICOLON, "Expect ';' after variable declaration.");
+  if (P_ABORT) {
+    return nil;
+  }
+  return makeVarStmt(varName, initializer, isConst, nil);
+}
+
+function parseImportDeclaration(keyword) {
+  consume(TT.LEFT_BRACE, "Expect '{' after 'import'.");
+  if (P_ABORT) {
+    return nil;
+  }
+  var specifiers = [];
+  if (!check(TT.RIGHT_BRACE)) {
+    var more = true;
+    while (more && !P_ABORT) {
+      if (check(TT.RIGHT_BRACE)) {
+        break;
+      }
+      var imported = consume(TT.IDENTIFIER, "Expect imported identifier.");
+      if (P_ABORT) {
+        return nil;
+      }
+      var localIdent = imported;
+      if (matchContextualKeyword("as")) {
+        localIdent = consume(TT.IDENTIFIER, "Expect alias identifier after 'as'.");
+        if (P_ABORT) {
+          return nil;
+        }
+      }
+      specifiers[len(specifiers)] = { imported: imported, local: localIdent };
+      more = match1(TT.COMMA);
+    }
+  }
+  consume(TT.RIGHT_BRACE, "Expect '}' after import specifiers.");
+  if (P_ABORT) {
+    return nil;
+  }
+  consumeContextualKeyword("from", "Expect 'from' after import specifiers.");
+  if (P_ABORT) {
+    return nil;
+  }
+  var modSource = consume(TT.STRING, "Expect module path string after 'from'.");
+  if (P_ABORT) {
+    return nil;
+  }
+  consume(TT.SEMICOLON, "Expect ';' after import declaration.");
+  if (P_ABORT) {
+    return nil;
+  }
+  return makeImportStmt(keyword, specifiers, modSource);
+}
+
+function parseExportDeclaration(keyword) {
+  if (match1(TT.VAR)) {
+    var varStmt = parseVarDeclaration(false);
+    if (P_ABORT) {
+      return nil;
+    }
+    return makeExportStmt(keyword, withLine(keyword.line, varStmt, nil), nil);
+  }
+  if (match1(TT.CONST)) {
+    var constStmt = parseVarDeclaration(true);
+    if (P_ABORT) {
+      return nil;
+    }
+    return makeExportStmt(keyword, withLine(keyword.line, constStmt, nil), nil);
+  }
+  if (check(TT.AT)) {
+    var decs = parseDecorators();
+    if (P_ABORT) {
+      return nil;
+    }
+    if (check(TT.FUNCTION) && peekAt(1).type == TT.IDENTIFIER) {
+      advance();
+      var decFn = parseFunction("function", decs);
+      if (P_ABORT) {
+        return nil;
+      }
+      return makeExportStmt(keyword, withLine(decs[0].at.line, decFn, decs[0].at.startOffset), nil);
+    }
+    abortError(decs[0].at, "Decorators can only be applied to function declarations.");
+    return nil;
+  }
+  if (check(TT.FUNCTION) && peekAt(1).type == TT.IDENTIFIER) {
+    var fnKw = advance();
+    var fnDecl = parseFunction("function", []);
+    if (P_ABORT) {
+      return nil;
+    }
+    return makeExportStmt(keyword, withLine(fnKw.line, fnDecl, fnKw.startOffset), nil);
+  }
+  if (match1(TT.LEFT_BRACE)) {
+    var specifiers = [];
+    if (!check(TT.RIGHT_BRACE)) {
+      var more = true;
+      while (more && !P_ABORT) {
+        if (check(TT.RIGHT_BRACE)) {
+          break;
+        }
+        var localIdent = consume(TT.IDENTIFIER, "Expect exported identifier.");
+        if (P_ABORT) {
+          return nil;
+        }
+        var exported = localIdent;
+        if (matchContextualKeyword("as")) {
+          exported = consume(TT.IDENTIFIER, "Expect export alias identifier after 'as'.");
+          if (P_ABORT) {
+            return nil;
+          }
+        }
+        specifiers[len(specifiers)] = { local: localIdent, exported: exported };
+        more = match1(TT.COMMA);
+      }
+    }
+    consume(TT.RIGHT_BRACE, "Expect '}' after export specifiers.");
+    if (P_ABORT) {
+      return nil;
+    }
+    consume(TT.SEMICOLON, "Expect ';' after export statement.");
+    if (P_ABORT) {
+      return nil;
+    }
+    return makeExportStmt(keyword, nil, specifiers);
+  }
+  abortError(peek(), "Expect 'function', 'var', 'const', or '{' after 'export'.");
+  return nil;
+}
+
+function parseDeclaration() {
+  var start = peek();
+  var line = start.line;
+  var startOff = start.startOffset;
+  var out = nil;
+
+  if (check(TT.AT)) {
+    var decs = parseDecorators();
+    if (!P_ABORT) {
+      if (match1(TT.EXPORT)) {
+        var exportKw = previous();
+        if (check(TT.FUNCTION) && peekAt(1).type == TT.IDENTIFIER) {
+          advance();
+          var expFn = parseFunction("function", decs);
+          if (!P_ABORT) {
+            expFn.line = decs[0].at.line;
+            expFn.startOffset = decs[0].at.startOffset;
+            out = withLine(decs[0].at.line, makeExportStmt(exportKw, expFn, nil), decs[0].at.startOffset);
+          }
+        } else {
+          abortError(decs[0].at, "Decorators can only be applied to function declarations.");
+        }
+      } else if (check(TT.FUNCTION) && peekAt(1).type == TT.IDENTIFIER) {
+        advance();
+        var decFn = parseFunction("function", decs);
+        if (!P_ABORT) {
+          out = withLine(decs[0].at.line, decFn, decs[0].at.startOffset);
+        }
+      } else {
+        abortError(decs[0].at, "Decorators can only be applied to function declarations.");
+      }
+    }
+  } else if (match1(TT.IMPORT)) {
+    var impStmt = parseImportDeclaration(previous());
+    if (!P_ABORT) {
+      out = withLine(line, impStmt, startOff);
+    }
+  } else if (match1(TT.EXPORT)) {
+    var expStmt = parseExportDeclaration(previous());
+    if (!P_ABORT) {
+      out = withLine(line, expStmt, startOff);
+    }
+  } else if (match1(TT.VAR)) {
+    var varDecl = parseVarDeclaration(false);
+    if (!P_ABORT) {
+      out = withLine(line, varDecl, startOff);
+    }
+  } else if (match1(TT.CONST)) {
+    var constDecl = parseVarDeclaration(true);
+    if (!P_ABORT) {
+      out = withLine(line, constDecl, startOff);
+    }
+  } else if (check(TT.FUNCTION) && peekAt(1).type == TT.IDENTIFIER) {
+    advance();
+    var fnDecl = parseFunction("function", []);
+    if (!P_ABORT) {
+      out = withLine(line, fnDecl, startOff);
+    }
+  } else {
+    out = parseStatement();
+  }
+
+  if (P_ABORT) {
+    synchronize();
+    P_ABORT = false;
+    return makeExpressionStmt(makeLiteralExpr(nil, nil, false), line);
+  }
+  return out;
+}
+
+export function parseTokens(tokens) {
+  P_TOKENS = tokens;
+  P_LEN = len(tokens);
+  P_CUR = 0;
+  P_ERRORS = [];
+  P_ABORT = false;
+
+  var statements = [];
+  while (!isAtEnd()) {
+    statements[len(statements)] = parseDeclaration();
+  }
+
+  var outErrors = P_ERRORS;
+  var ok = len(outErrors) == 0;
+  P_TOKENS = [];
+  P_ERRORS = [];
+
+  return { ok: ok, statements: ok ? statements : [], errors: outErrors };
+}
+
+export function parseSourceWithFile(source, file) {
+  var lex = tokenizeWithFile(source, file);
+  if (!lex.ok) {
+    return {
+      ok: false,
+      statements: [],
+      tokens: [],
+      comments: lex.comments,
+      errors: lex.errors
+    };
+  }
+  var parsed = parseTokens(lex.tokens);
+  return {
+    ok: parsed.ok,
+    statements: parsed.statements,
+    tokens: lex.tokens,
+    comments: lex.comments,
+    errors: parsed.errors
+  };
+}
+
+export function parseSource(source) {
+  return parseSourceWithFile(source, nil);
+}

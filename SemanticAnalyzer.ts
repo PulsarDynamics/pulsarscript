@@ -58,6 +58,18 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
     private loopDepth = 0;
     /** Set while analyzing an expression statement or for-increment, where element assignment may appear. */
     private statementLevel: Expr | null = null;
+    /** All semantic errors collected in a single pass. */
+    readonly errors: SemanticError[] = [];
+    /** Top-level function declarations that already errored during hoisting. */
+    private skipFunctionDecl = new Set<FunctionStmt>();
+
+    private reportError(token: Token, message: string): void {
+      this.errors.push(new SemanticError(token, message));
+    }
+
+    private displayName(token: Token): string {
+      return token.originalLexeme ?? token.lexeme.replace(/^__m\d+\$/, "");
+    }
 
     /** Inside a function body, a top-level variable declared anywhere in the file is in scope. */
     private isLaterGlobal(name: Token): boolean {
@@ -91,7 +103,9 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
         }
         if (statement instanceof FunctionStmt) {
           if (this.topLevelVars.has(statement.name.lexeme) || this.environment.existsInCurrentScope(statement.name)) {
-            throw new SemanticError(statement.name, "Variable with this name already declared in this scope.");
+            this.reportError(statement.name, "Variable with this name already declared in this scope.");
+            this.skipFunctionDecl.add(statement);
+            continue;
           }
           if (statement.decorators.length > 0) {
             this.topLevelVars.add(statement.name.lexeme);
@@ -105,13 +119,19 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
         }
       }
       this.analyzeStatements(statements);
+      if (this.errors.length > 0) {
+        const first = this.errors[0];
+        first.errors = [...this.errors];
+        throw first;
+      }
     }
 
     private analyzeStatements(statements: Stmt[]): void {
       let terminated = false;
       for (const statement of statements) {
         if (terminated) {
-          throw new SemanticError(this.statementToken(statement), "Unreachable code.");
+          this.reportError(this.statementToken(statement), "Unreachable code.");
+          break;
         }
         this.analyzeStmt(statement);
         if (this.statementTerminates(statement)) {
@@ -144,18 +164,20 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
 
     private statementToken(stmt: Stmt): Token {
       const line = (stmt as any).line ?? 0;
+      const file = (stmt as any).file as string | undefined;
+      const fileProp = file ? { file } : {};
       if (stmt instanceof VarStmt || stmt instanceof FunctionStmt) return stmt.name;
       if (stmt instanceof ReturnStmt || stmt instanceof BreakStmtClass) return stmt.keyword;
       if (stmt instanceof ForOfStmtClass) return stmt.name;
-      if (stmt instanceof PrintStmt) return { type: TokenType.PRINT, lexeme: "print", literal: null, line };
-      if (stmt instanceof IfStmt) return { type: TokenType.IF, lexeme: "if", literal: null, line };
-      if (stmt instanceof WhileStmt) return { type: TokenType.WHILE, lexeme: "while", literal: null, line };
-      if (stmt instanceof ForStmtClass) return { type: TokenType.FOR, lexeme: "for", literal: null, line };
-      if (stmt instanceof TryCatchStmt) return { type: TokenType.TRY, lexeme: "try", literal: null, line };
+      if (stmt instanceof PrintStmt) return { type: TokenType.PRINT, lexeme: "print", literal: null, line, ...fileProp };
+      if (stmt instanceof IfStmt) return { type: TokenType.IF, lexeme: "if", literal: null, line, ...fileProp };
+      if (stmt instanceof WhileStmt) return { type: TokenType.WHILE, lexeme: "while", literal: null, line, ...fileProp };
+      if (stmt instanceof ForStmtClass) return { type: TokenType.FOR, lexeme: "for", literal: null, line, ...fileProp };
+      if (stmt instanceof TryCatchStmt) return { type: TokenType.TRY, lexeme: "try", literal: null, line, ...fileProp };
       if (stmt instanceof BlockStmt) {
         return stmt.statements.length > 0
           ? this.statementToken(stmt.statements[0])
-          : { type: TokenType.LEFT_BRACE, lexeme: "{", literal: null, line };
+          : { type: TokenType.LEFT_BRACE, lexeme: "{", literal: null, line, ...fileProp };
       }
       if (stmt instanceof ExpressionStmt) {
         const e: any = stmt.expression;
@@ -166,7 +188,7 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
         if (e?.token) return e.token;
         if (e?.keyword) return e.keyword;
       }
-      return { type: TokenType.SEMICOLON, lexeme: "", literal: null, line };
+      return { type: TokenType.SEMICOLON, lexeme: "", literal: null, line, ...fileProp };
     }
   
     private analyzeStmt(stmt: Stmt): void {
@@ -195,7 +217,7 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
   visitVariableExpr(expr: Variable): void {
     // Allow reference to built-in globals (standard library) by whitelisting names.
     if (!this.environment.isDefined(expr.name) && !this.isLaterGlobal(expr.name)) {
-        throw new SemanticError(expr.name, "Variable is not defined.");
+        this.reportError(expr.name, "Variable is not defined.");
     }
   }
 
@@ -207,13 +229,16 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
   /** A variable that may be assigned: defined, not a constant, not a function. */
   private checkAssignable(name: Token): void {
     if (!this.environment.isDefined(name) && !this.isLaterGlobal(name)) {
-        throw new SemanticError(name, "Cannot assign to undefined variable.");
+        this.reportError(name, "Cannot assign to undefined variable.");
+        return;
     }
+    const display = this.displayName(name);
     if (this.environment.isConst(name) || (!this.environment.isDefined(name) && this.topLevelConsts.has(name.lexeme))) {
-        throw new SemanticError(name, `Cannot assign to constant '${name.lexeme}'.`);
+        this.reportError(name, `Cannot assign to constant '${display}'.`);
+        return;
     }
     if (this.environment.getFunction(name) !== null && !this.environment.isValue(name)) {
-        throw new SemanticError(name, `Cannot assign to function '${name.lexeme}'.`);
+        this.reportError(name, `Cannot assign to function '${display}'.`);
     }
   }
 
@@ -224,7 +249,7 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
 
   visitSetIndexExpr(expr: SetIndex): void {
     if (this.statementLevel !== expr) {
-      throw new SemanticError(expr.equals, "Assignment to an element or property must be a statement of its own.");
+      this.reportError(expr.equals, "Assignment to an element or property must be a statement of its own.");
     }
     // Walk to the variable at the root of the target: a[i][j].k -> a.
     const keys: Expr[] = [];
@@ -234,9 +259,10 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
       node = node.object;
     }
     if (!(node instanceof Variable)) {
-      throw new SemanticError(expr.equals, "Invalid assignment target: it must start with a variable.");
+      this.reportError(expr.equals, "Invalid assignment target: it must start with a variable.");
+    } else {
+      this.checkAssignable(node.name);
     }
-    this.checkAssignable(node.name);
     this.statementLevel = null;
     this.analyzeExpr(expr.target);
     this.analyzeExpr(expr.value);
@@ -282,7 +308,7 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
 
   visitBreakStmt(stmt: BreakStmt): void {
     if (this.loopDepth === 0) {
-      throw new SemanticError(stmt.keyword, `'${stmt.keyword.lexeme}' must be inside a loop.`);
+      this.reportError(stmt.keyword, `'${stmt.keyword.lexeme}' must be inside a loop.`);
     }
   }
 
@@ -302,17 +328,18 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
         const m = classifyBuiltinDecorator(dec, (n) => this.isShadowedName(n));
         if (m.kind === "handler") {
           if (m.args.length > 1) {
-            throw new SemanticError(dec.at, "@handler accepts at most 1 argument (name).");
+            this.reportError(dec.at, "@handler accepts at most 1 argument (name).");
           }
           if (m.nameExpr) this.analyzeExpr(m.nameExpr);
         } else if (m.kind === "on") {
           if (m.args.length !== 1 || !m.eventExpr) {
-            throw new SemanticError(dec.at, "@on requires exactly 1 argument (event name).");
+            this.reportError(dec.at, "@on requires exactly 1 argument (event name).");
+          } else {
+            this.analyzeExpr(m.eventExpr);
           }
-          this.analyzeExpr(m.eventExpr);
         } else if (m.kind === "deprecated") {
           if (m.args.length > 1) {
-            throw new SemanticError(dec.at, "@deprecated accepts at most 1 argument (message).");
+            this.reportError(dec.at, "@deprecated accepts at most 1 argument (message).");
           }
           if (m.messageExpr) this.analyzeExpr(m.messageExpr);
           const message = m.messageExpr instanceof LiteralExpr && typeof m.messageExpr.value === "string"
@@ -324,7 +351,9 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
         }
       }
 
-      if (stmt.decorators.length > 0) {
+      if (this.skipFunctionDecl.has(stmt)) {
+        // Already reported duplicate declaration during hoisting; still check body.
+      } else if (stmt.decorators.length > 0) {
         this.declareVariable(stmt.name, true);
         if (depInfo) {
           this.environment.defineDeprecated(stmt.name, depInfo);
@@ -370,7 +399,7 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
   
     visitReturnStmt(stmt: ReturnStmt): void {
       if (this.currentFunction === FunctionType.NONE) {
-        throw new SemanticError(stmt.keyword, "Cannot return from top-level code.");
+        this.reportError(stmt.keyword, "Cannot return from top-level code.");
       }
       if (stmt.value !== null) {
         this.analyzeExpr(stmt.value);
@@ -423,10 +452,10 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
         // User-defined function (shadows a built-in of the same name)
         if (funcDecl.restParam !== null) {
           if (expr.arguments.length < funcDecl.params.length) {
-            throw new SemanticError(expr.paren, `Expected at least ${funcDecl.params.length} arguments but got ${expr.arguments.length}.`);
+            this.reportError(expr.paren, `Expected at least ${funcDecl.params.length} arguments but got ${expr.arguments.length}.`);
           }
         } else if (expr.arguments.length !== funcDecl.params.length) {
-          throw new SemanticError(expr.paren, `Expected ${funcDecl.params.length} arguments but got ${expr.arguments.length}.`);
+          this.reportError(expr.paren, `Expected ${funcDecl.params.length} arguments but got ${expr.arguments.length}.`);
         }
         return;
       }
@@ -446,10 +475,11 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
       // Otherwise it must be a registered built-in or host call; unknown names fail here (D3).
       const host = lookupHostFunction(name.lexeme);
       if (!host) {
-        throw new SemanticError(name, `Unknown function '${name.lexeme}'.`);
+        this.reportError(name, `Unknown function '${this.displayName(name)}'.`);
+        return;
       }
       const arity = arityError(host, expr.arguments.length);
-      if (arity) throw new SemanticError(expr.paren, arity);
+      if (arity) this.reportError(expr.paren, arity);
       if (host.deprecated) {
         this.warnings.push({
           line: name.line,
@@ -494,7 +524,14 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
       this.endScope();
       this.beginScope();
       if (stmt.catchParam !== null) {
-        const tok = { type: TokenType.IDENTIFIER, lexeme: stmt.catchParam, literal: null, line: 0 } as Token;
+        const file = (stmt as any).file as string | undefined;
+        const tok = stmt.catchParamToken ?? {
+          type: TokenType.IDENTIFIER,
+          lexeme: stmt.catchParam,
+          literal: null,
+          line: stmt.catchLine ?? 0,
+          ...(file ? { file } : {}),
+        } as Token;
         this.declareVariable(tok);
       }
       this.analyzeStatements(stmt.catchBlock);
@@ -503,25 +540,28 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
 
     private declareVariable(name: Token, isConst = false): void {
       if (this.environment.existsInCurrentScope(name)) {
-        throw new SemanticError(name, "Variable with this name already declared in this scope.");
+        this.reportError(name, "Variable with this name already declared in this scope.");
+        return;
       }
       this.environment.define(name, isConst ? CONST_MARK : null);
     }
 
     private declareFunction(name: Token, stmt: FunctionStmt): void {
       if (this.environment.existsInCurrentScope(name)) {
-        throw new SemanticError(name, "Variable with this name already declared in this scope.");
+        this.reportError(name, "Variable with this name already declared in this scope.");
+        return;
       }
       this.environment.defineFunction(name, stmt);
     }
   
     visitImportStmt(stmt: ImportStmt): void {
-      throw new SemanticError(stmt.keyword, "Imports must be resolved by the module linker before compilation.");
+      this.reportError(stmt.keyword, "Imports must be resolved by the module linker before compilation.");
     }
 
     visitExportStmt(stmt: ExportStmt): void {
       if (this.currentFunction !== FunctionType.NONE || this.blockDepth > 0) {
-        throw new SemanticError(stmt.keyword, "'export' is only allowed at the top level.");
+        this.reportError(stmt.keyword, "'export' is only allowed at the top level.");
+        return;
       }
       if (stmt.declaration) {
         this.analyzeStmt(stmt.declaration);
@@ -529,7 +569,7 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
       if (stmt.specifiers) {
         for (const spec of stmt.specifiers) {
           if (!this.environment.isDefined(spec.local)) {
-            throw new SemanticError(spec.local, `Undefined exported symbol '${spec.local.lexeme}'.`);
+            this.reportError(spec.local, `Undefined exported symbol '${this.displayName(spec.local)}'.`);
           }
         }
       }
@@ -643,7 +683,11 @@ export class SemanticAnalyzer implements ExprVisitor<void>, StmtVisitor<void> {
   
   export class SemanticError extends Error {
     token: Token;
-  
+    /** Every semantic error collected in a single pass; set on the error thrown by SemanticAnalyzer.analyze(). */
+    errors: SemanticError[] = [];
+    /** Map of display filename to source text when linking multiple modules. */
+    fileSources?: Record<string, string>;
+
     constructor(token: Token, message: string) {
       super(message);
       this.token = token;

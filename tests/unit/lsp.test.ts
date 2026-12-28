@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import pkg from "../../package.json";
 import { HOST_FUNCTIONS } from "../../HostApi";
 import {
+  getCodeActions,
   getCompletions,
   getDefinition,
   getDiagnostics,
@@ -13,6 +15,7 @@ import {
   getSignatureHelp,
   pathToUri,
 } from "../../lsp/analysis";
+import { PULSAR_DECORATORS_EXPORTS } from "../../stdlib/decorators";
 import { encodeLspMessage, LspMessageReader, type JsonRpcMessage } from "../../lsp/protocol";
 
 const REPO = resolve(import.meta.dir, "..", "..");
@@ -164,7 +167,8 @@ describe("LSP protocol & intelligence (DX-03)", () => {
     const docUri = "file:///tmp/stdio-test.puls";
     send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { rootUri: null, capabilities: {} } });
     const initResp = await waitFor((m) => "id" in m && m.id === 1);
-    expect((initResp as { result: { serverInfo: { name: string } } }).result.serverInfo.name).toBe("pulsarscript-lsp");
+    expect((initResp as { result: { serverInfo: { name: string; version: string } } }).result.serverInfo.name).toBe("pulsarscript-lsp");
+    expect((initResp as { result: { serverInfo: { version: string } } }).result.serverInfo.version).toBe(pkg.version);
 
     send({ jsonrpc: "2.0", method: "initialized", params: {} });
     send({
@@ -211,10 +215,26 @@ describe("LSP protocol & intelligence (DX-03)", () => {
     expect(exitCode).toBe(0);
   });
 
-  test("VS Code extension metadata and TextMate grammar are valid and cover all 100 host/core APIs", () => {
+  test("VS Code extension metadata, snippets, commands, and TextMate grammar are valid for v1.3", () => {
     const extPkg = JSON.parse(readFileSync(join(REPO, "editors", "vscode", "package.json"), "utf8"));
+    expect(extPkg.version).toBe(pkg.version);
+    expect(extPkg.main).toBe("./dist/extension.js");
     expect(extPkg.contributes.languages[0].extensions).toContain(".puls");
     expect(extPkg.contributes.jsonValidation[0].fileMatch).toBe("AppManifest.json");
+    expect(extPkg.contributes.snippets[0].path).toBe("./snippets/pulsarscript.json");
+    expect(extPkg.contributes.commands.map((c: { command: string }) => c.command)).toEqual([
+      "pulsarscript.restartServer",
+      "pulsarscript.showOutput",
+    ]);
+
+    const snippets = JSON.parse(
+      readFileSync(join(REPO, "editors", "vscode", "snippets", "pulsarscript.json"), "utf8"),
+    );
+    expect(Object.keys(snippets).length).toBeGreaterThanOrEqual(8);
+
+    const schemaCopy = readFileSync(join(REPO, "editors", "vscode", "schemas", "app-manifest.schema.json"), "utf8");
+    const schemaSource = readFileSync(join(REPO, "contracts", "app_manifest.schema.json"), "utf8");
+    expect(schemaCopy).toBe(schemaSource);
 
     const langConfig = JSON.parse(readFileSync(join(REPO, "editors", "vscode", "language-configuration.json"), "utf8"));
     expect(langConfig.comments.lineComment).toBe("//");
@@ -226,6 +246,194 @@ describe("LSP protocol & intelligence (DX-03)", () => {
     const re = new RegExp(builtinsMatch);
     for (const fn of HOST_FUNCTIONS) {
       expect(re.test(fn.name)).toBe(true);
+    }
+  });
+
+  test("decorator and pulsar:decorators completions work in @ and import contexts", () => {
+    const decItems = getCompletions("file:///app/main.puls", "@", { line: 0, character: 1 });
+    const decLabels = new Set(decItems.map((i) => i.label));
+    expect(decLabels.has("handler")).toBe(true);
+    expect(decLabels.has("on")).toBe(true);
+    expect(decLabels.has("deprecated")).toBe(true);
+    expect(decLabels.has("memoize")).toBe(true);
+
+    const impItems = getCompletions("file:///app/main.puls", 'import {  } from "pulsar:decorators";', {
+      line: 0,
+      character: 9,
+    });
+    expect(impItems.length).toBe(PULSAR_DECORATORS_EXPORTS.length);
+    expect(impItems.some((i) => i.label === "createDecorator")).toBe(true);
+
+    const modItems = getCompletions("file:///app/main.puls", 'import { memoize } from "pulsar:', {
+      line: 0,
+      character: 32,
+    });
+    expect(modItems.some((i) => i.label === "pulsar:decorators")).toBe(true);
+  });
+
+  test("Quick Fix code actions patch AppManifest.json scopes and prefix unused vars", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pulsar-lsp-actions-"));
+    try {
+      const manifestPath = join(dir, "custom.manifest.json");
+      writeFileSync(
+        manifestPath,
+        JSON.stringify(
+          {
+            id: "com.example.actions",
+            name: "Actions App",
+            version: "1.0.0",
+            ui: { entry: "ui/index.html" },
+            permissions: { scopes: ["fs.read"] },
+          },
+          null,
+          2,
+        ),
+      );
+      const scriptPath = join(dir, "main.puls");
+      const src = 'var dead = 1;\nkvSet("k", "v");\n';
+      const uri = pathToUri(scriptPath);
+      const diags = getDiagnostics(uri, src, { manifestPath });
+      const capDiag = diags.find((d) => d.code === "missing-capability");
+      const unusedDiag = diags.find((d) => d.code === "no-unused-vars");
+      expect(capDiag).toBeDefined();
+      expect(unusedDiag).toBeDefined();
+
+      const capActions = getCodeActions(uri, src, capDiag!.range, [capDiag!], { manifestPath });
+      expect(capActions.length).toBe(1);
+      expect(capActions[0].title).toContain("Add 'kv' capability");
+      const manifestUri = pathToUri(manifestPath);
+      const updatedManifest = JSON.parse(capActions[0].edit!.changes[manifestUri][0].newText);
+      expect(updatedManifest.permissions.scopes).toEqual(["fs.read", "kv"]);
+
+      const unusedActions = getCodeActions(uri, src, unusedDiag!.range, [unusedDiag!], { manifestPath });
+      expect(unusedActions.length).toBe(1);
+      expect(unusedActions[0].title).toContain("Prefix 'dead' with '_'");
+      expect(unusedActions[0].edit!.changes[uri][0].newText).toBe("_");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("standalone Node.js LSP bundle runs initialize, diagnostics, completions, codeAction, and shutdown without Bun", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pulsar-lsp-node-"));
+    try {
+      const outDir = join(dir, "dist");
+      const built = await Bun.build({
+        entrypoints: [join(REPO, "lsp", "server.ts")],
+        outdir: outDir,
+        naming: "server.[ext]",
+        target: "node",
+        format: "cjs",
+        minify: false,
+      });
+      expect(built.success).toBe(true);
+
+      const manifestPath = join(dir, "AppManifest.json");
+      writeFileSync(
+        manifestPath,
+        JSON.stringify(
+          {
+            id: "com.example.nodelsp",
+            name: "Node LSP Test",
+            version: "1.0.0",
+            ui: { entry: "ui/index.html" },
+            permissions: { scopes: ["fs.read"] },
+          },
+          null,
+          2,
+        ),
+      );
+      const docPath = join(dir, "main.puls");
+      const docUri = pathToUri(docPath);
+
+      const proc = Bun.spawn(["node", join(outDir, "server.js")], {
+        cwd: dir,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+
+      const reader = new LspMessageReader();
+      const received: JsonRpcMessage[] = [];
+      const pumpPromise = (async () => {
+        const streamReader = proc.stdout.getReader();
+        while (true) {
+          const { done, value } = await streamReader.read();
+          if (done) break;
+          if (value) received.push(...reader.push(value));
+        }
+      })();
+
+      const send = (msg: JsonRpcMessage) => {
+        proc.stdin.write(encodeLspMessage(msg));
+      };
+
+      const waitFor = async (pred: (m: JsonRpcMessage) => boolean, timeoutMs = 4000) => {
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+          const found = received.find(pred);
+          if (found) return found;
+          await Bun.sleep(10);
+        }
+        throw new Error(`Timed out waiting for Node LSP message. Received: ${JSON.stringify(received)}`);
+      };
+
+      send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { rootUri: pathToUri(dir), initializationOptions: { manifestPath }, capabilities: {} },
+      });
+      const initResp = (await waitFor((m) => "id" in m && m.id === 1)) as {
+        result: { serverInfo: { version: string }; capabilities: { codeActionProvider: unknown } };
+      };
+      expect(initResp.result.serverInfo.version).toBe(pkg.version);
+      expect(initResp.result.capabilities.codeActionProvider).toBeDefined();
+
+      send({ jsonrpc: "2.0", method: "initialized", params: {} });
+      send({
+        jsonrpc: "2.0",
+        method: "textDocument/didOpen",
+        params: {
+          textDocument: {
+            uri: docUri,
+            languageId: "pulsarscript",
+            version: 1,
+            text: 'kvSet("k", 1);\n',
+          },
+        },
+      });
+
+      const diagMsg = (await waitFor(
+        (m) => "method" in m && m.method === "textDocument/publishDiagnostics",
+      )) as { params: { diagnostics: { code?: string; range: unknown; message: string }[] } };
+      const capDiag = diagMsg.params.diagnostics.find((d) => d.code === "missing-capability");
+      expect(capDiag).toBeDefined();
+
+      send({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "textDocument/codeAction",
+        params: {
+          textDocument: { uri: docUri },
+          range: capDiag!.range,
+          context: { diagnostics: diagMsg.params.diagnostics },
+        },
+      });
+      const actionResp = (await waitFor((m) => "id" in m && m.id === 2)) as {
+        result: { title: string }[];
+      };
+      expect(actionResp.result.some((a) => a.title.includes("Add 'kv' capability"))).toBe(true);
+
+      send({ jsonrpc: "2.0", id: 3, method: "shutdown" });
+      await waitFor((m) => "id" in m && m.id === 3);
+      send({ jsonrpc: "2.0", method: "exit" });
+      await proc.stdin.end();
+      const exitCode = await proc.exited;
+      await pumpPromise;
+      expect(exitCode).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

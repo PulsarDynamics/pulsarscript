@@ -202,11 +202,18 @@ pulsarscript/
 
 ## Documentation
 
-- [Language Specification](./SPEC.md) - Grammar, semantics, built-ins, bytecode format, known defects
-- [First-App Guide](./docs/first-app-guide.md) - Build, lint, compile, and debug a PulsarOS app
-- [Decorators Guide](./docs/decorators-guide.md) - Built-in decorators, `"pulsar:decorators"`, and authoring custom decorator libraries
-- [REPL Guide](./REPL.md) - Interactive shell documentation
-- [Error Reporting](./ERROR_REPORTING.md) - Enhanced error system details
+See [docs/README.md](./docs/README.md) for the full index.
+
+- [Language Reference Manual](./docs/language-reference.md) — Normative syntax, types, primitives, side effects, error model, Bytecode v4, `.puls.decomp`, and VM hooks
+- [Getting Started & Tutorials](./docs/getting-started.md) — Mental models, idioms, and step-by-step walkthroughs
+- [Standard Library & API Docs](./docs/standard-library.md) — All 80 core built-ins, 20 host APIs, 13 `"pulsar:decorators"` exports, and Go/TS embedding APIs
+- [Tooling & Ecosystem Guide](./docs/tooling-and-ecosystem.md) — Compilers (`compile.ts`, `pulsarc`), `vmrun`, formatter, linter, LSP, VS Code extension, WASM, and CI
+- [Release Notes & Migration Guide](./docs/release-notes-and-migration.md) — Breaking changes, deprecations, release history, and upgrade playbooks
+- [Language Specification (`SPEC.md`)](./SPEC.md) — Formal executable specification and defect register
+- [First-App Guide](./docs/first-app-guide.md) — Build, lint, compile, and debug a PulsarOS app
+- [Decorators Guide](./docs/decorators-guide.md) — Built-in decorators, `"pulsar:decorators"`, and custom decorator libraries
+- [REPL Guide](./REPL.md) — Interactive shell documentation
+- [Error Reporting](./ERROR_REPORTING.md) — Enhanced error system details
 
 ## Development
 

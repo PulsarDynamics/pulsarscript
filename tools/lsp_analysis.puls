@@ -1,0 +1,1481 @@
+// Language Server Protocol analysis engine matching lsp/analysis.ts (DX-03).
+
+import { TT } from "../compiler/tokens.puls";
+import { tokenize } from "../compiler/lexer.puls";
+import { parseTokens } from "../compiler/parser.puls";
+import { linkModule, normalizePath, pathDirname, pathJoin } from "../compiler/linker.puls";
+import { analyzeProgram } from "../compiler/analyzer.puls";
+import { lookupHostFunction } from "../compiler/hostapi.puls";
+import { isVirtualModule, PULSAR_DECORATORS_SPECIFIER, PULSAR_DECORATORS_EXPORTS } from "../compiler/stdlib_sources.puls";
+import { formatSource } from "./formatter.puls";
+import { lintSource } from "./linter.puls";
+import { findManifestForFile } from "./manifest_validator.puls";
+
+const PULSARSCRIPT_KEYWORDS = [
+  "var",
+  "const",
+  "function",
+  "return",
+  "if",
+  "else",
+  "while",
+  "for",
+  "of",
+  "break",
+  "continue",
+  "print",
+  "try",
+  "catch",
+  "true",
+  "false",
+  "nil",
+  "import",
+  "export",
+  "from",
+  "as"
+];
+
+const BUILTIN_DECORATOR_DOCS = {
+  handler: {
+    sig: "@handler / @handler(name?: string)",
+    doc: "Built-in decorator: registers the decorated function as a host RPC/service handler via `registerHandler`."
+  },
+  on: {
+    sig: "@on(event: string)",
+    doc: "Built-in decorator: registers the decorated function as an event listener via `on`."
+  },
+  deprecated: {
+    sig: "@deprecated / @deprecated(message?: string)",
+    doc: "Built-in decorator: emits a compile-time and lint warning on calls to the decorated function."
+  }
+};
+
+var PA_SYMBOLS = [];
+var PA_IMPORTS = [];
+var PA_EXPORTS = {};
+var PA_TOTAL_LINES = 1;
+
+function hasProp(obj, key) {
+  return obj != nil && objHas(obj, key) && objGet(obj, key) != nil;
+}
+
+function hexVal(ch) {
+  if (ch >= "0" && ch <= "9") {
+    return charCodeAt(ch, 0) - 48;
+  }
+  if (ch >= "a" && ch <= "f") {
+    return charCodeAt(ch, 0) - 87;
+  }
+  if (ch >= "A" && ch <= "F") {
+    return charCodeAt(ch, 0) - 55;
+  }
+  return -1;
+}
+
+function decodePercent(s) {
+  if (indexOf(s, "%") < 0) {
+    return s;
+  }
+  var chars = split(s, "");
+  var out = [];
+  var i = 0;
+  var n = len(chars);
+  while (i < n) {
+    if (chars[i] == "%" && i + 2 < n) {
+      var h1 = hexVal(chars[i + 1]);
+      var h2 = hexVal(chars[i + 2]);
+      if (h1 >= 0 && h2 >= 0) {
+        out[len(out)] = fromCharCode(h1 * 16 + h2);
+        i += 3;
+        continue;
+      }
+    }
+    out[len(out)] = chars[i];
+    i += 1;
+  }
+  return arrayJoin(out, "");
+}
+
+export function uriToPath(uri) {
+  if (uri == nil || uri == "") {
+    return nil;
+  }
+  if (startsWith(uri, "file://")) {
+    var rest = substr(uri, 7, len(uri) - 7);
+    // Handle file:///C:/... on Windows
+    if (len(rest) >= 3 && startsWith(rest, "/") && substr(rest, 2, 1) == ":") {
+      rest = substr(rest, 1, len(rest) - 1);
+    }
+    return decodePercent(rest);
+  }
+  return uri;
+}
+
+export function pathToUri(absPath) {
+  var norm = normalizePath(absPath);
+  var encoded = replace(norm, " ", "%20");
+  if (startsWith(encoded, "/")) {
+    return "file://" + encoded;
+  }
+  return "file:///" + encoded;
+}
+
+function tokenToRange(tok) {
+  var lineNum = max(0, (hasProp(tok, "line") ? tok.line : 1) - 1);
+  var startChar = max(0, (hasProp(tok, "column") ? tok.column : 1) - 1);
+  var lexLen = hasProp(tok, "lexeme") ? max(1, len(tok.lexeme)) : 1;
+  var endLine = max(lineNum, (hasProp(tok, "endLine") ? tok.endLine : (hasProp(tok, "line") ? tok.line : 1)) - 1);
+  var endChar = startChar + lexLen;
+  if (hasProp(tok, "endColumn") && endLine == lineNum) {
+    endChar = max(startChar + 1, tok.endColumn - 1);
+  }
+  return {
+    start: { line: lineNum, character: startChar },
+    end: { line: endLine, character: endChar }
+  };
+}
+
+function makeRange1Based(lineNum, colNum, endCol) {
+  var l = max(0, lineNum - 1);
+  var c = max(0, colNum - 1);
+  var ec = endCol != nil ? max(c + 1, endCol - 1) : c + 1;
+  return { start: { line: l, character: c }, end: { line: l, character: ec } };
+}
+
+function formatHostSignature(fn) {
+  var pStrs = [];
+  for (var i = 0; i < len(fn.params); i += 1) {
+    var p = fn.params[i];
+    var prefix = objGet(p, "variadic") == true ? "..." : "";
+    var opt = objGet(p, "variadic") != true && objGet(p, "optional") == true ? "?" : "";
+    pStrs[len(pStrs)] = prefix + p.name + opt + ": " + p.type;
+  }
+  return fn.name + "(" + arrayJoin(pStrs, ", ") + "): " + fn.returns;
+}
+
+function formatHostMarkdown(fn) {
+  var lines = [
+    "```pulsarscript",
+    formatHostSignature(fn),
+    "```",
+    "",
+    hasProp(fn, "doc") ? fn.doc : ""
+  ];
+  if (fn.provider == "host" && hasProp(fn, "capability") && fn.capability != "") {
+    lines[len(lines)] = "";
+    lines[len(lines)] = "**Provider:** `host` · **Required scope:** `" + fn.capability + "`";
+  } else {
+    lines[len(lines)] = "";
+    lines[len(lines)] = "**Provider:** `core`";
+  }
+  if (hasProp(fn, "deprecated") && fn.deprecated != "") {
+    lines[len(lines)] = "";
+    lines[len(lines)] = "**Deprecated:** " + fn.deprecated;
+  }
+  if (len(fn.params) > 0) {
+    lines[len(lines)] = "";
+    lines[len(lines)] = "**Parameters:**";
+    for (var i = 0; i < len(fn.params); i += 1) {
+      var p = fn.params[i];
+      var qual = "";
+      if (objGet(p, "variadic") == true) {
+        qual = " (variadic)";
+      } else if (objGet(p, "optional") == true) {
+        qual = " (optional)";
+      }
+      lines[len(lines)] = "- `" + p.name + "`: `" + p.type + "`" + qual;
+    }
+  }
+  return arrayJoin(lines, "\n");
+}
+
+function safeLex(text) {
+  var res = tokenize(text);
+  if (res.ok) {
+    return res.tokens;
+  }
+  var suffixes = ["\"", "`", "*/"];
+  for (var i = 0; i < len(suffixes); i += 1) {
+    var retry = tokenize(text + suffixes[i]);
+    if (retry.ok) {
+      return retry.tokens;
+    }
+  }
+  return [];
+}
+
+function collectExpr(e) {
+  if (e == nil) {
+    return;
+  }
+  var k = e.kind;
+  if (k == "Binary") {
+    collectExpr(e.left);
+    collectExpr(e.right);
+  } else if (k == "Unary") {
+    collectExpr(e.right);
+  } else if (k == "Grouping") {
+    collectExpr(e.expression);
+  } else if (k == "Assign") {
+    collectExpr(e.value);
+  } else if (k == "SetIndex") {
+    collectExpr(e.target);
+    collectExpr(e.value);
+  } else if (k == "TernaryExpr") {
+    collectExpr(e.condition);
+    collectExpr(e.thenBranch);
+    collectExpr(e.elseBranch);
+  } else if (k == "Call") {
+    collectExpr(e.callee);
+    for (var ai = 0; ai < len(e.arguments); ai += 1) {
+      collectExpr(e.arguments[ai]);
+    }
+  } else if (k == "IndexExpr") {
+    collectExpr(e.object);
+    collectExpr(e.index);
+  } else if (k == "ArrayExpr") {
+    for (var ei = 0; ei < len(e.elements); ei += 1) {
+      collectExpr(e.elements[ei]);
+    }
+  } else if (k == "ObjectExpr") {
+    for (var oi = 0; oi < len(e.properties); oi += 1) {
+      collectExpr(e.properties[oi].value);
+    }
+  } else if (k == "TemplateLiteralExpr") {
+    for (var ti = 0; ti < len(e.parts); ti += 1) {
+      collectExpr(e.parts[ti]);
+    }
+  } else if (k == "FunctionExpr") {
+    var fnStart = e.keyword.line;
+    var fnEnd = hasProp(e, "endLine") ? e.endLine : PA_TOTAL_LINES;
+    if (e.name != nil) {
+      var nr = tokenToRange(e.name);
+      var fParams = [];
+      for (var fi = 0; fi < len(e.params); fi += 1) {
+        fParams[len(fParams)] = e.params[fi].lexeme;
+      }
+      if (e.restParam != nil) {
+        fParams[len(fParams)] = "..." + e.restParam.lexeme;
+      }
+      PA_SYMBOLS[len(PA_SYMBOLS)] = {
+        name: e.name.lexeme,
+        kind: "function",
+        range: nr,
+        selectionRange: nr,
+        params: fParams,
+        importSource: nil,
+        importedName: nil,
+        scopeStartLine: fnStart,
+        scopeEndLine: fnEnd,
+        exported: false
+      };
+    }
+    for (var pi = 0; pi < len(e.params); pi += 1) {
+      var pr = tokenToRange(e.params[pi]);
+      PA_SYMBOLS[len(PA_SYMBOLS)] = {
+        name: e.params[pi].lexeme,
+        kind: "param",
+        range: pr,
+        selectionRange: pr,
+        params: nil,
+        importSource: nil,
+        importedName: nil,
+        scopeStartLine: fnStart,
+        scopeEndLine: fnEnd,
+        exported: false
+      };
+    }
+    if (e.restParam != nil) {
+      var rr = tokenToRange(e.restParam);
+      PA_SYMBOLS[len(PA_SYMBOLS)] = {
+        name: e.restParam.lexeme,
+        kind: "param",
+        range: rr,
+        selectionRange: rr,
+        params: nil,
+        importSource: nil,
+        importedName: nil,
+        scopeStartLine: fnStart,
+        scopeEndLine: fnEnd,
+        exported: false
+      };
+    }
+    for (var bi = 0; bi < len(e.body); bi += 1) {
+      collectStmt(e.body[bi], fnStart, fnEnd, false);
+    }
+  }
+}
+
+function collectStmt(raw, scopeStart, scopeEnd, isExported) {
+  if (raw == nil) {
+    return;
+  }
+  var k = raw.kind;
+  if (k == "ImportStmt") {
+    var modSrc = raw.source.literal != nil ? string(raw.source.literal) : "";
+    PA_IMPORTS[len(PA_IMPORTS)] = { source: modSrc, sourceToken: raw.source, specifiers: raw.specifiers };
+    for (var ii = 0; ii < len(raw.specifiers); ii += 1) {
+      var sp = raw.specifiers[ii];
+      var sr = tokenToRange(sp.local);
+      PA_SYMBOLS[len(PA_SYMBOLS)] = {
+        name: sp.local.lexeme,
+        kind: "import",
+        range: sr,
+        selectionRange: sr,
+        params: nil,
+        importSource: modSrc,
+        importedName: sp.imported.lexeme,
+        scopeStartLine: 1,
+        scopeEndLine: PA_TOTAL_LINES,
+        exported: false
+      };
+    }
+    return;
+  }
+  if (k == "ExportStmt") {
+    if (raw.declaration != nil) {
+      collectStmt(raw.declaration, scopeStart, scopeEnd, true);
+    } else if (raw.specifiers != nil) {
+      for (var xi = 0; xi < len(raw.specifiers); xi += 1) {
+        var esp = raw.specifiers[xi];
+        for (var si = 0; si < len(PA_SYMBOLS); si += 1) {
+          var cand = PA_SYMBOLS[si];
+          if (cand.name == esp.local.lexeme && cand.scopeStartLine == 1) {
+            cand.exported = true;
+            PA_SYMBOLS[si] = cand;
+            PA_EXPORTS[esp.exported.lexeme] = cand;
+            break;
+          }
+        }
+      }
+    }
+    return;
+  }
+  if (k == "VarStmt") {
+    var vr = tokenToRange(raw.name);
+    var vParams = nil;
+    if (raw.initializer != nil && raw.initializer.kind == "FunctionExpr") {
+      vParams = [];
+      for (var vp = 0; vp < len(raw.initializer.params); vp += 1) {
+        vParams[len(vParams)] = raw.initializer.params[vp].lexeme;
+      }
+      if (raw.initializer.restParam != nil) {
+        vParams[len(vParams)] = "..." + raw.initializer.restParam.lexeme;
+      }
+    }
+    var vSym = {
+      name: raw.name.lexeme,
+      kind: raw.isConst ? "const" : "var",
+      range: vr,
+      selectionRange: vr,
+      params: vParams,
+      importSource: nil,
+      importedName: nil,
+      scopeStartLine: scopeStart,
+      scopeEndLine: scopeEnd,
+      exported: isExported
+    };
+    PA_SYMBOLS[len(PA_SYMBOLS)] = vSym;
+    if (isExported) {
+      PA_EXPORTS[vSym.name] = vSym;
+    }
+    if (raw.initializer != nil) {
+      collectExpr(raw.initializer);
+    }
+    return;
+  }
+  if (k == "FunctionStmt") {
+    for (var di = 0; di < len(raw.decorators); di += 1) {
+      collectExpr(raw.decorators[di].expression);
+    }
+    var sel = tokenToRange(raw.name);
+    var fnStart = raw.name.line;
+    var fnEnd = hasProp(raw, "endLine") ? raw.endLine : scopeEnd;
+    var fullRange = {
+      start: sel.start,
+      end: { line: max(sel.start.line, fnEnd - 1), character: 1 }
+    };
+    var fParams = [];
+    for (var fp = 0; fp < len(raw.params); fp += 1) {
+      fParams[len(fParams)] = raw.params[fp].lexeme;
+    }
+    if (raw.restParam != nil) {
+      fParams[len(fParams)] = "..." + raw.restParam.lexeme;
+    }
+    var fSym = {
+      name: raw.name.lexeme,
+      kind: "function",
+      range: fullRange,
+      selectionRange: sel,
+      params: fParams,
+      importSource: nil,
+      importedName: nil,
+      scopeStartLine: scopeStart,
+      scopeEndLine: scopeEnd,
+      exported: isExported
+    };
+    PA_SYMBOLS[len(PA_SYMBOLS)] = fSym;
+    if (isExported) {
+      PA_EXPORTS[fSym.name] = fSym;
+    }
+    for (var pi = 0; pi < len(raw.params); pi += 1) {
+      var pr = tokenToRange(raw.params[pi]);
+      PA_SYMBOLS[len(PA_SYMBOLS)] = {
+        name: raw.params[pi].lexeme,
+        kind: "param",
+        range: pr,
+        selectionRange: pr,
+        params: nil,
+        importSource: nil,
+        importedName: nil,
+        scopeStartLine: fnStart,
+        scopeEndLine: fnEnd,
+        exported: false
+      };
+    }
+    if (raw.restParam != nil) {
+      var rr = tokenToRange(raw.restParam);
+      PA_SYMBOLS[len(PA_SYMBOLS)] = {
+        name: raw.restParam.lexeme,
+        kind: "param",
+        range: rr,
+        selectionRange: rr,
+        params: nil,
+        importSource: nil,
+        importedName: nil,
+        scopeStartLine: fnStart,
+        scopeEndLine: fnEnd,
+        exported: false
+      };
+    }
+    for (var bi = 0; bi < len(raw.body); bi += 1) {
+      collectStmt(raw.body[bi], fnStart, fnEnd, false);
+    }
+    return;
+  }
+  if (k == "BlockStmt") {
+    var bStart = hasProp(raw, "line") ? raw.line : scopeStart;
+    var bEnd = hasProp(raw, "endLine") ? raw.endLine : scopeEnd;
+    for (var bsi = 0; bsi < len(raw.statements); bsi += 1) {
+      collectStmt(raw.statements[bsi], bStart, bEnd, false);
+    }
+    return;
+  }
+  if (k == "IfStmt") {
+    collectExpr(raw.condition);
+    collectStmt(raw.thenBranch, scopeStart, scopeEnd, false);
+    if (raw.elseBranch != nil) {
+      collectStmt(raw.elseBranch, scopeStart, scopeEnd, false);
+    }
+    return;
+  }
+  if (k == "WhileStmt") {
+    collectExpr(raw.condition);
+    collectStmt(raw.body, scopeStart, scopeEnd, false);
+    return;
+  }
+  if (k == "ForStmt") {
+    var fStart = hasProp(raw, "line") ? raw.line : scopeStart;
+    var fEnd = hasProp(raw.body, "endLine") ? raw.body.endLine : scopeEnd;
+    if (raw.initializer != nil) {
+      collectStmt(raw.initializer, fStart, fEnd, false);
+    }
+    if (raw.condition != nil) {
+      collectExpr(raw.condition);
+    }
+    if (raw.increment != nil) {
+      collectExpr(raw.increment);
+    }
+    collectStmt(raw.body, fStart, fEnd, false);
+    return;
+  }
+  if (k == "ForOfStmt") {
+    collectExpr(raw.iterable);
+    var foStart = raw.name.line;
+    var foEnd = hasProp(raw.body, "endLine") ? raw.body.endLine : scopeEnd;
+    var foRange = tokenToRange(raw.name);
+    PA_SYMBOLS[len(PA_SYMBOLS)] = {
+      name: raw.name.lexeme,
+      kind: raw.isConst ? "const" : "var",
+      range: foRange,
+      selectionRange: foRange,
+      params: nil,
+      importSource: nil,
+      importedName: nil,
+      scopeStartLine: foStart,
+      scopeEndLine: foEnd,
+      exported: false
+    };
+    collectStmt(raw.body, foStart, foEnd, false);
+    return;
+  }
+  if (k == "TryCatchStmt") {
+    var tStart = hasProp(raw, "line") ? raw.line : scopeStart;
+    var tEnd = hasProp(raw, "tryEndLine") ? raw.tryEndLine : scopeEnd;
+    for (var ti = 0; ti < len(raw.tryBlock); ti += 1) {
+      collectStmt(raw.tryBlock[ti], tStart, tEnd, false);
+    }
+    var cStart = hasProp(raw, "catchLine") ? raw.catchLine : tEnd;
+    var cEnd = hasProp(raw, "endLine") ? raw.endLine : scopeEnd;
+    if (hasProp(raw, "catchParamToken")) {
+      var cr = tokenToRange(raw.catchParamToken);
+      PA_SYMBOLS[len(PA_SYMBOLS)] = {
+        name: raw.catchParamToken.lexeme,
+        kind: "catch",
+        range: cr,
+        selectionRange: cr,
+        params: nil,
+        importSource: nil,
+        importedName: nil,
+        scopeStartLine: cStart,
+        scopeEndLine: cEnd,
+        exported: false
+      };
+    }
+    for (var ci = 0; ci < len(raw.catchBlock); ci += 1) {
+      collectStmt(raw.catchBlock[ci], cStart, cEnd, false);
+    }
+    return;
+  }
+  if (k == "ExpressionStmt" || k == "PrintStmt") {
+    collectExpr(raw.expression);
+  } else if (k == "ReturnStmt" && raw.value != nil) {
+    collectExpr(raw.value);
+  }
+}
+
+function parseProgramBestEffort(text) {
+  var tokens = safeLex(text);
+  var statements = [];
+  if (len(tokens) > 0) {
+    var parsed = parseTokens(tokens);
+    if (parsed.ok) {
+      statements = parsed.statements;
+    }
+  }
+  PA_SYMBOLS = [];
+  PA_IMPORTS = [];
+  PA_EXPORTS = {};
+  PA_TOTAL_LINES = max(1, len(split(text, "\n")));
+
+  for (var i = 0; i < len(statements); i += 1) {
+    collectStmt(statements[i], 1, PA_TOTAL_LINES, false);
+  }
+
+  var out = {
+    tokens: tokens,
+    statements: statements,
+    symbols: PA_SYMBOLS,
+    imports: PA_IMPORTS,
+    exports: PA_EXPORTS
+  };
+  PA_SYMBOLS = [];
+  PA_IMPORTS = [];
+  PA_EXPORTS = {};
+  return out;
+}
+
+function findTokenAt(tokens, pos) {
+  var targetLine = pos.line + 1;
+  var targetCol = pos.character + 1;
+  for (var i = 0; i < len(tokens); i += 1) {
+    var tok = tokens[i];
+    if (tok.type == TT.EOF) {
+      continue;
+    }
+    var startCol = hasProp(tok, "column") ? tok.column : 1;
+    var endCol = hasProp(tok, "endColumn") ? tok.endColumn : startCol + max(1, len(tok.lexeme));
+    if (tok.line == targetLine && targetCol >= startCol && targetCol <= endCol) {
+      return { token: tok, index: i };
+    }
+  }
+  return nil;
+}
+
+function compareSymsNarrow(a, b) {
+  if (b.scopeStartLine != a.scopeStartLine) {
+    return b.scopeStartLine - a.scopeStartLine;
+  }
+  return a.scopeEndLine - b.scopeEndLine;
+}
+
+function visibleSymbolsAtLine(symbols, line1Based) {
+  var filtered = [];
+  for (var i = 0; i < len(symbols); i += 1) {
+    var s = symbols[i];
+    if (line1Based >= s.scopeStartLine && line1Based <= s.scopeEndLine) {
+      filtered[len(filtered)] = s;
+    }
+  }
+  var ordered = arraySort(filtered, compareSymsNarrow);
+  var seen = {};
+  var out = [];
+  for (var j = 0; j < len(ordered); j += 1) {
+    var sym = ordered[j];
+    if (!objHas(seen, sym.name)) {
+      seen[sym.name] = true;
+      out[len(out)] = sym;
+    }
+  }
+  return out;
+}
+
+function findSymByName(symbols, name) {
+  for (var i = 0; i < len(symbols); i += 1) {
+    if (symbols[i].name == name) {
+      return symbols[i];
+    }
+  }
+  return nil;
+}
+
+function resolveImportFile(currentUri, specPath) {
+  var fp = uriToPath(currentUri);
+  if (fp == nil || fp == "" || specPath == nil || specPath == "") {
+    return nil;
+  }
+  var base = pathJoin(pathDirname(fp), specPath);
+  if (fsExists(base)) {
+    return base;
+  }
+  if (!endsWith(base, ".puls") && fsExists(base + ".puls")) {
+    return base + ".puls";
+  }
+  return nil;
+}
+
+function pushUniqueDiag(diags, seen, d) {
+  var key = string(d.range.start.line) + ":" + string(d.range.start.character) + ":" + d.message;
+  if (objHas(seen, key)) {
+    return { diags: diags, seen: seen };
+  }
+  seen[key] = true;
+  diags[len(diags)] = d;
+  return { diags: diags, seen: seen };
+}
+
+export function lspDiagnostics(uri, text, opts, registry) {
+  var filePath = uriToPath(uri);
+  var manifestPath = hasProp(opts, "manifestPath") && trim(opts.manifestPath) != "" ? trim(opts.manifestPath) : nil;
+  var diags = [];
+  var seen = {};
+
+  var lex = tokenize(text);
+  if (!lex.ok) {
+    for (var li = 0; li < len(lex.errors); li += 1) {
+      var le = lex.errors[li];
+      var ltok = le.token;
+      var lp = pushUniqueDiag(diags, seen, {
+        range: makeRange1Based(
+          hasProp(ltok, "line") ? ltok.line : 1,
+          hasProp(ltok, "column") ? ltok.column : 1,
+          hasProp(ltok, "endColumn") ? ltok.endColumn : nil
+        ),
+        severity: 1,
+        code: "syntax-error",
+        source: "pulsarscript",
+        message: le.message
+      });
+      diags = lp.diags;
+      seen = lp.seen;
+    }
+    return diags;
+  }
+
+  var parsed = parseTokens(lex.tokens);
+  if (!parsed.ok) {
+    for (var pi = 0; pi < len(parsed.errors); pi += 1) {
+      var pe = parsed.errors[pi];
+      var ptok = pe.token;
+      var pp = pushUniqueDiag(diags, seen, {
+        range: makeRange1Based(
+          hasProp(ptok, "line") ? ptok.line : 1,
+          hasProp(ptok, "column") ? ptok.column : 1,
+          hasProp(ptok, "endColumn") ? ptok.endColumn : nil
+        ),
+        severity: 1,
+        code: "syntax-error",
+        source: "pulsarscript",
+        message: pe.message
+      });
+      diags = pp.diags;
+      seen = pp.seen;
+    }
+    return diags;
+  }
+
+  var stmts = parsed.statements;
+  var hasFileImports = false;
+  var hasVirtualImports = false;
+  for (var si = 0; si < len(stmts); si += 1) {
+    if (stmts[si].kind == "ImportStmt") {
+      var impSpec = stmts[si].source.literal != nil ? string(stmts[si].source.literal) : "";
+      if (isVirtualModule(impSpec)) {
+        hasVirtualImports = true;
+      } else {
+        hasFileImports = true;
+      }
+    }
+  }
+
+  if (!hasFileImports) {
+    var toAnalyze = stmts;
+    if (hasVirtualImports) {
+      var linked = linkModule(filePath != nil ? filePath : "virtual.puls", { entrySource: text });
+      if (linked.ok) {
+        toAnalyze = linked.statements;
+      }
+    }
+    var sem = analyzeProgram(toAnalyze, registry);
+    if (!sem.ok) {
+      for (var ei = 0; ei < len(sem.errors); ei += 1) {
+        var se = sem.errors[ei];
+        var stok = se.token;
+        var sp = pushUniqueDiag(diags, seen, {
+          range: makeRange1Based(
+            hasProp(stok, "line") ? stok.line : 1,
+            hasProp(stok, "column") ? stok.column : 1,
+            hasProp(stok, "endColumn") ? stok.endColumn : nil
+          ),
+          severity: 1,
+          code: "semantic-error",
+          source: "pulsarscript",
+          message: se.message
+        });
+        diags = sp.diags;
+        seen = sp.seen;
+      }
+    }
+    for (var wi = 0; wi < len(sem.warnings); wi += 1) {
+      var w = sem.warnings[wi];
+      var wp = pushUniqueDiag(diags, seen, {
+        range: makeRange1Based(w.line, hasProp(w, "column") ? w.column : 1, nil),
+        severity: 2,
+        code: "deprecated-host-call",
+        source: "pulsarscript",
+        message: w.message
+      });
+      diags = wp.diags;
+      seen = wp.seen;
+    }
+  }
+
+  var lintDiags = lintSource(text, { filePath: filePath, manifestPath: manifestPath }, registry);
+  for (var di = 0; di < len(lintDiags); di += 1) {
+    var ld = lintDiags[di];
+    if (ld.rule == "syntax-error") {
+      continue;
+    }
+    if (ld.rule == "no-unknown-host-call" || ld.rule == "wrong-arity") {
+      var ldLine0 = max(0, ld.line - 1);
+      var dup = false;
+      for (var xi = 0; xi < len(diags); xi += 1) {
+        if (diags[xi].range.start.line == ldLine0 && diags[xi].severity == 1) {
+          dup = true;
+          break;
+        }
+      }
+      if (dup) {
+        continue;
+      }
+    }
+    var dp = pushUniqueDiag(diags, seen, {
+      range: makeRange1Based(ld.line, ld.column, ld.endColumn),
+      severity: ld.severity == "error" ? 1 : 2,
+      code: ld.rule,
+      source: "pulsarscript-lint",
+      message: ld.message
+    });
+    diags = dp.diags;
+    seen = dp.seen;
+  }
+
+  return diags;
+}
+
+function isIdentChar(ch) {
+  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch == "_";
+}
+
+function isAtDecoratorPrefix(prefix) {
+  var chars = split(prefix, "");
+  var i = len(chars) - 1;
+  while (i >= 0 && isIdentChar(chars[i])) {
+    i -= 1;
+  }
+  return i >= 0 && chars[i] == "@";
+}
+
+function isFromStringPrefix(prefix) {
+  var idx = lastIndexOf(prefix, "from");
+  if (idx < 0) {
+    return false;
+  }
+  var after = substr(prefix, idx + 4, len(prefix) - idx - 4);
+  if (len(after) == 0) {
+    return false;
+  }
+  var chars = split(after, "");
+  var j = 0;
+  while (j < len(chars) && (chars[j] == " " || chars[j] == "\t")) {
+    j += 1;
+  }
+  if (j == 0 || j >= len(chars) || chars[j] != "\"") {
+    return false;
+  }
+  for (var k = j + 1; k < len(chars); k += 1) {
+    if (chars[k] == "\"") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isImportBraceContext(linePrefix, currentLine) {
+  var trimmed = trim(linePrefix);
+  if (startsWith(trimmed, "import")) {
+    var braceIdx = indexOf(trimmed, "{");
+    if (braceIdx >= 0 && indexOf(trimmed, "}") < 0) {
+      return true;
+    }
+  }
+  if (indexOf(currentLine, "from \"pulsar:decorators\"") >= 0) {
+    return true;
+  }
+  return false;
+}
+
+export function lspCompletions(_uri, text, position, registry) {
+  var analysis = parseProgramBestEffort(text);
+  var lines = split(replace(text, "\r\n", "\n"), "\n");
+  var currentLine = position.line >= 0 && position.line < len(lines) ? lines[position.line] : "";
+  var linePrefix = substr(currentLine, 0, min(position.character, len(currentLine)));
+  var items = [];
+  var seen = {};
+
+  if (isFromStringPrefix(linePrefix)) {
+    return [
+      {
+        label: PULSAR_DECORATORS_SPECIFIER,
+        kind: 9,
+        detail: "PulsarScript standard decorator library",
+        documentation: {
+          kind: "markdown",
+          value: "Standard module `\"" + PULSAR_DECORATORS_SPECIFIER + "\"` exporting " + string(len(PULSAR_DECORATORS_EXPORTS)) + " composable decorators and helpers."
+        },
+        insertText: PULSAR_DECORATORS_SPECIFIER
+      }
+    ];
+  }
+
+  if (isImportBraceContext(linePrefix, currentLine)) {
+    for (var ei = 0; ei < len(PULSAR_DECORATORS_EXPORTS); ei += 1) {
+      var exp = PULSAR_DECORATORS_EXPORTS[ei];
+      items[len(items)] = {
+        label: exp.name,
+        kind: exp.kind == "function" ? 3 : 21,
+        detail: exp.signature + " [" + PULSAR_DECORATORS_SPECIFIER + "]",
+        documentation: {
+          kind: "markdown",
+          value: "```pulsarscript\n" + exp.signature + "\n```\n\n" + exp.doc
+        },
+        insertText: exp.name
+      };
+    }
+    return items;
+  }
+
+  if (isAtDecoratorPrefix(linePrefix)) {
+    var decKeys = objKeys(BUILTIN_DECORATOR_DOCS);
+    for (var dki = 0; dki < len(decKeys); dki += 1) {
+      var dk = decKeys[dki];
+      var dInfo = objGet(BUILTIN_DECORATOR_DOCS, dk);
+      seen[dk] = true;
+      items[len(items)] = {
+        label: dk,
+        kind: 3,
+        detail: dInfo.sig,
+        documentation: {
+          kind: "markdown",
+          value: "```pulsarscript\n" + dInfo.sig + "\n```\n\n" + dInfo.doc
+        },
+        insertText: dk
+      };
+    }
+    for (var dei = 0; dei < len(PULSAR_DECORATORS_EXPORTS); dei += 1) {
+      var dexp = PULSAR_DECORATORS_EXPORTS[dei];
+      if (objHas(seen, dexp.name)) {
+        continue;
+      }
+      seen[dexp.name] = true;
+      items[len(items)] = {
+        label: dexp.name,
+        kind: dexp.kind == "function" ? 3 : 21,
+        detail: dexp.signature + " [" + PULSAR_DECORATORS_SPECIFIER + "]",
+        documentation: {
+          kind: "markdown",
+          value: "```pulsarscript\n" + dexp.signature + "\n```\n\n" + dexp.doc
+        },
+        insertText: dexp.name
+      };
+    }
+    var dVis = visibleSymbolsAtLine(analysis.symbols, position.line + 1);
+    for (var dvi = 0; dvi < len(dVis); dvi += 1) {
+      var dv = dVis[dvi];
+      if (objHas(seen, dv.name)) {
+        continue;
+      }
+      seen[dv.name] = true;
+      var dvKind = dv.kind == "function" ? 3 : (dv.kind == "const" ? 21 : 6);
+      items[len(items)] = { label: dv.name, kind: dvKind, detail: dv.kind };
+    }
+    return items;
+  }
+
+  var vis = visibleSymbolsAtLine(analysis.symbols, position.line + 1);
+  for (var vi = 0; vi < len(vis); vi += 1) {
+    var sym = vis[vi];
+    if (objHas(seen, sym.name)) {
+      continue;
+    }
+    seen[sym.name] = true;
+    var sKind = sym.kind == "function" ? 3 : (sym.kind == "const" ? 21 : 6);
+    var detail = sym.kind;
+    if (sym.params != nil) {
+      detail = "(" + arrayJoin(sym.params, ", ") + ") [" + sym.kind + "]";
+    } else if (sym.importSource != nil) {
+      detail = "imported from \"" + sym.importSource + "\"";
+    }
+    items[len(items)] = { label: sym.name, kind: sKind, detail: detail };
+  }
+
+  if (registry != nil) {
+    for (var hi = 0; hi < len(registry.list); hi += 1) {
+      var hfn = registry.list[hi];
+      if (objHas(seen, hfn.name)) {
+        continue;
+      }
+      seen[hfn.name] = true;
+      var capTag = hasProp(hfn, "capability") && hfn.capability != "" ? " [" + hfn.capability + "]" : " [core]";
+      items[len(items)] = {
+        label: hfn.name,
+        kind: 3,
+        detail: formatHostSignature(hfn) + capTag,
+        documentation: { kind: "markdown", value: formatHostMarkdown(hfn) },
+        insertText: hfn.name
+      };
+    }
+  }
+
+  for (var kwi = 0; kwi < len(PULSARSCRIPT_KEYWORDS); kwi += 1) {
+    var kw = PULSARSCRIPT_KEYWORDS[kwi];
+    if (objHas(seen, kw)) {
+      continue;
+    }
+    seen[kw] = true;
+    items[len(items)] = { label: kw, kind: 14, detail: "keyword" };
+  }
+
+  var bdKeys = objKeys(BUILTIN_DECORATOR_DOCS);
+  for (var bdi = 0; bdi < len(bdKeys); bdi += 1) {
+    var bdk = bdKeys[bdi];
+    if (objHas(seen, bdk)) {
+      continue;
+    }
+    var bdInfo = objGet(BUILTIN_DECORATOR_DOCS, bdk);
+    items[len(items)] = {
+      label: bdk,
+      kind: 3,
+      detail: bdInfo.sig,
+      documentation: {
+        kind: "markdown",
+        value: "```pulsarscript\n" + bdInfo.sig + "\n```\n\n" + bdInfo.doc
+      },
+      insertText: bdk
+    };
+  }
+
+  return items;
+}
+
+export function lspHover(uri, text, position, registry) {
+  var analysis = parseProgramBestEffort(text);
+  var found = findTokenAt(analysis.tokens, position);
+  if (found == nil) {
+    return nil;
+  }
+  var tok = found.token;
+  if (tok.type != TT.IDENTIFIER) {
+    return nil;
+  }
+  var prevTok = found.index > 0 ? analysis.tokens[found.index - 1] : nil;
+  var isAtDecorator = prevTok != nil && prevTok.type == TT.AT;
+
+  var visible = visibleSymbolsAtLine(analysis.symbols, position.line + 1);
+  var sym = findSymByName(visible, tok.lexeme);
+  if (sym != nil) {
+    if (sym.kind == "import" && sym.importSource != nil) {
+      var targetName = sym.importedName != nil ? sym.importedName : sym.name;
+      if (isVirtualModule(sym.importSource)) {
+        for (var vi = 0; vi < len(PULSAR_DECORATORS_EXPORTS); vi += 1) {
+          var vExp = PULSAR_DECORATORS_EXPORTS[vi];
+          if (vExp.name == targetName) {
+            return {
+              range: tokenToRange(tok),
+              contents: {
+                kind: "markdown",
+                value: "```pulsarscript\n" + vExp.signature + "\n```\n\n" + vExp.doc + "\n\nImported from `" + PULSAR_DECORATORS_SPECIFIER + "`"
+              }
+            };
+          }
+        }
+      }
+      var targetAbs = resolveImportFile(uri, sym.importSource);
+      if (targetAbs != nil) {
+        var targetText = fsRead(targetAbs);
+        if (targetText != nil) {
+          var targetAnalysis = parseProgramBestEffort(targetText);
+          if (objHas(targetAnalysis.exports, targetName)) {
+            var exported = objGet(targetAnalysis.exports, targetName);
+            var eSig = exported.params != nil ? "function " + exported.name + "(" + arrayJoin(exported.params, ", ") + ")" : exported.kind + " " + exported.name;
+            return {
+              range: tokenToRange(tok),
+              contents: {
+                kind: "markdown",
+                value: "```pulsarscript\n" + eSig + "\n```\n\nImported from `" + sym.importSource + "` (line " + string(exported.selectionRange.start.line + 1) + ")"
+              }
+            };
+          }
+        }
+      }
+    }
+
+    var sig = sym.params != nil ? "function " + sym.name + "(" + arrayJoin(sym.params, ", ") + ")" : sym.kind + " " + sym.name;
+    return {
+      range: tokenToRange(tok),
+      contents: {
+        kind: "markdown",
+        value: "```pulsarscript\n" + sig + "\n```\n\nDeclared at line " + string(sym.selectionRange.start.line + 1)
+      }
+    };
+  }
+
+  if (isAtDecorator && objHas(BUILTIN_DECORATOR_DOCS, tok.lexeme)) {
+    var dInfo = objGet(BUILTIN_DECORATOR_DOCS, tok.lexeme);
+    return {
+      range: tokenToRange(tok),
+      contents: {
+        kind: "markdown",
+        value: "```pulsarscript\n" + dInfo.sig + "\n```\n\n" + dInfo.doc
+      }
+    };
+  }
+
+  var hostFn = registry != nil ? lookupHostFunction(registry, tok.lexeme) : nil;
+  if (hostFn != nil) {
+    return {
+      range: tokenToRange(tok),
+      contents: { kind: "markdown", value: formatHostMarkdown(hostFn) }
+    };
+  }
+
+  return nil;
+}
+
+export function lspDefinition(uri, text, position) {
+  var analysis = parseProgramBestEffort(text);
+  var found = findTokenAt(analysis.tokens, position);
+  if (found == nil) {
+    return nil;
+  }
+  var tok = found.token;
+
+  if (tok.type == TT.STRING) {
+    for (var ii = 0; ii < len(analysis.imports); ii += 1) {
+      var imp = analysis.imports[ii];
+      if (imp.sourceToken.line == tok.line && imp.sourceToken.column == tok.column) {
+        if (isVirtualModule(imp.source)) {
+          return nil;
+        }
+        var targetAbs = resolveImportFile(uri, imp.source);
+        if (targetAbs != nil) {
+          return {
+            uri: pathToUri(targetAbs),
+            range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }
+          };
+        }
+        return nil;
+      }
+    }
+    return nil;
+  }
+
+  if (tok.type != TT.IDENTIFIER) {
+    return nil;
+  }
+
+  for (var ij = 0; ij < len(analysis.imports); ij += 1) {
+    var imp2 = analysis.imports[ij];
+    for (var sj = 0; sj < len(imp2.specifiers); sj += 1) {
+      var sp = imp2.specifiers[sj];
+      var matchImp = sp.imported.line == tok.line && sp.imported.column == tok.column;
+      var matchLoc = sp.local.line == tok.line && sp.local.column == tok.column;
+      if (matchImp || matchLoc) {
+        var tAbs = resolveImportFile(uri, imp2.source);
+        if (tAbs != nil) {
+          var tSrc = fsRead(tAbs);
+          if (tSrc != nil) {
+            var tAnalysis = parseProgramBestEffort(tSrc);
+            if (objHas(tAnalysis.exports, sp.imported.lexeme)) {
+              return {
+                uri: pathToUri(tAbs),
+                range: objGet(tAnalysis.exports, sp.imported.lexeme).selectionRange
+              };
+            }
+          }
+          return {
+            uri: pathToUri(tAbs),
+            range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }
+          };
+        }
+      }
+    }
+  }
+
+  var visible = visibleSymbolsAtLine(analysis.symbols, position.line + 1);
+  var sym = findSymByName(visible, tok.lexeme);
+  if (sym == nil) {
+    return nil;
+  }
+
+  if (sym.kind == "import" && sym.importSource != nil) {
+    if (isVirtualModule(sym.importSource)) {
+      return nil;
+    }
+    var refAbs = resolveImportFile(uri, sym.importSource);
+    if (refAbs != nil) {
+      var refSrc = fsRead(refAbs);
+      if (refSrc != nil) {
+        var refAnalysis = parseProgramBestEffort(refSrc);
+        var expName = sym.importedName != nil ? sym.importedName : sym.name;
+        if (objHas(refAnalysis.exports, expName)) {
+          return {
+            uri: pathToUri(refAbs),
+            range: objGet(refAnalysis.exports, expName).selectionRange
+          };
+        }
+      }
+    }
+  }
+
+  return { uri: uri, range: sym.selectionRange };
+}
+
+export function lspSignatureHelp(_uri, text, position, registry) {
+  var analysis = parseProgramBestEffort(text);
+  var targetLine = position.line + 1;
+  var targetCol = position.character + 1;
+
+  var idx = -1;
+  for (var i = 0; i < len(analysis.tokens); i += 1) {
+    var t = analysis.tokens[i];
+    if (t.type == TT.EOF) {
+      break;
+    }
+    var tCol = hasProp(t, "column") ? t.column : 1;
+    if (t.line < targetLine || (t.line == targetLine && tCol <= targetCol)) {
+      idx = i;
+    } else {
+      break;
+    }
+  }
+  if (idx < 0) {
+    return nil;
+  }
+
+  var depth = 0;
+  var commas = 0;
+  var openParenIdx = -1;
+  for (var j = idx; j >= 0; j -= 1) {
+    var tt = analysis.tokens[j].type;
+    if (tt == TT.RIGHT_PAREN || tt == TT.RIGHT_BRACKET || tt == TT.RIGHT_BRACE) {
+      depth += 1;
+    } else if (tt == TT.LEFT_PAREN) {
+      if (depth == 0) {
+        openParenIdx = j;
+        break;
+      }
+      depth -= 1;
+    } else if (tt == TT.LEFT_BRACKET || tt == TT.LEFT_BRACE) {
+      if (depth > 0) {
+        depth -= 1;
+      }
+    } else if (tt == TT.COMMA && depth == 0) {
+      commas += 1;
+    }
+  }
+
+  if (openParenIdx <= 0) {
+    return nil;
+  }
+  var calleeTok = analysis.tokens[openParenIdx - 1];
+  if (calleeTok.type != TT.IDENTIFIER) {
+    return nil;
+  }
+
+  var hostFn = registry != nil ? lookupHostFunction(registry, calleeTok.lexeme) : nil;
+  if (hostFn != nil) {
+    var hParams = [];
+    for (var pi = 0; pi < len(hostFn.params); pi += 1) {
+      var p = hostFn.params[pi];
+      var prefix = objGet(p, "variadic") == true ? "..." : "";
+      var opt = objGet(p, "variadic") != true && objGet(p, "optional") == true ? "?" : "";
+      hParams[len(hParams)] = { label: prefix + p.name + opt + ": " + p.type };
+    }
+    return {
+      signatures: [
+        {
+          label: formatHostSignature(hostFn),
+          documentation: { kind: "markdown", value: formatHostMarkdown(hostFn) },
+          parameters: hParams
+        }
+      ],
+      activeSignature: 0,
+      activeParameter: len(hostFn.params) > 0 ? min(commas, len(hostFn.params) - 1) : 0
+    };
+  }
+
+  var vis = visibleSymbolsAtLine(analysis.symbols, targetLine);
+  var sym = findSymByName(vis, calleeTok.lexeme);
+  if (sym != nil && sym.params != nil) {
+    var uParams = [];
+    for (var ui = 0; ui < len(sym.params); ui += 1) {
+      uParams[len(uParams)] = { label: sym.params[ui] };
+    }
+    return {
+      signatures: [
+        {
+          label: "function " + sym.name + "(" + arrayJoin(sym.params, ", ") + ")",
+          parameters: uParams
+        }
+      ],
+      activeSignature: 0,
+      activeParameter: len(sym.params) > 0 ? min(commas, len(sym.params) - 1) : 0
+    };
+  }
+
+  return nil;
+}
+
+export function lspDocumentSymbols(text) {
+  var analysis = parseProgramBestEffort(text);
+  var out = [];
+  for (var i = 0; i < len(analysis.symbols); i += 1) {
+    var s = analysis.symbols[i];
+    if (s.scopeStartLine != 1) {
+      continue;
+    }
+    var detail = s.kind;
+    if (s.params != nil) {
+      detail = "(" + arrayJoin(s.params, ", ") + ")";
+    } else if (s.importSource != nil) {
+      detail = "from \"" + s.importSource + "\"";
+    }
+    var symKind = s.kind == "function" ? 12 : (s.kind == "const" ? 14 : 13);
+    out[len(out)] = {
+      name: s.name,
+      detail: detail,
+      kind: symKind,
+      range: s.range,
+      selectionRange: s.selectionRange
+    };
+  }
+  return out;
+}
+
+export function lspFormattingEdits(text) {
+  var res = formatSource(text, nil);
+  if (!res.ok || res.formatted == text) {
+    return [];
+  }
+  var lines = split(text, "\n");
+  var lastLine = max(0, len(lines) - 1);
+  var lastChar = len(lines[lastLine]);
+  return [
+    {
+      range: {
+        start: { line: 0, character: 0 },
+        end: { line: lastLine, character: lastChar }
+      },
+      newText: res.formatted
+    }
+  ];
+}
+
+function rangesOverlap(a, b) {
+  if (a.end.line < b.start.line || b.end.line < a.start.line) {
+    return false;
+  }
+  if (a.end.line == b.start.line && a.end.character < b.start.character) {
+    return false;
+  }
+  if (b.end.line == a.start.line && b.end.character < a.start.character) {
+    return false;
+  }
+  return true;
+}
+
+function extractBetweenQuotesAfter(msg, marker) {
+  var idx = indexOf(msg, marker);
+  if (idx < 0) {
+    return nil;
+  }
+  var start = idx + len(marker);
+  var rest = substr(msg, start, len(msg) - start);
+  var endIdx = indexOf(rest, "'");
+  if (endIdx <= 0) {
+    return nil;
+  }
+  return substr(rest, 0, endIdx);
+}
+
+function extractUnusedVarName(msg) {
+  var marker = "' is declared but never used";
+  var endIdx = indexOf(msg, marker);
+  if (endIdx <= 0) {
+    return nil;
+  }
+  var before = substr(msg, 0, endIdx);
+  var qIdx = lastIndexOf(before, "'");
+  if (qIdx < 0) {
+    return nil;
+  }
+  return substr(before, qIdx + 1, len(before) - qIdx - 1);
+}
+
+function resolveTargetManifestPath(filePath, explicitManifestPath) {
+  if (explicitManifestPath != nil) {
+    var trimmed = trim(explicitManifestPath);
+    if (trimmed != "" && fsExists(trimmed)) {
+      return normalizePath(trimmed);
+    }
+  }
+  if (filePath != nil && filePath != "") {
+    var found = findManifestForFile(filePath, nil);
+    if (found != nil) {
+      return found.path;
+    }
+  }
+  return nil;
+}
+
+function jsonStringifyPretty(val, depth) {
+  var t = typeOf(val);
+  if (t == "array") {
+    if (len(val) == 0) {
+      return "[]";
+    }
+    var innerPad = repeat("  ", depth + 1);
+    var closePad = repeat("  ", depth);
+    var items = [];
+    for (var i = 0; i < len(val); i += 1) {
+      items[len(items)] = innerPad + jsonStringifyPretty(val[i], depth + 1);
+    }
+    return "[\n" + arrayJoin(items, ",\n") + "\n" + closePad + "]";
+  }
+  if (t == "object") {
+    var keys = objKeys(val);
+    if (len(keys) == 0) {
+      return "{}";
+    }
+    var innerPad2 = repeat("  ", depth + 1);
+    var closePad2 = repeat("  ", depth);
+    var entries = [];
+    for (var j = 0; j < len(keys); j += 1) {
+      var k = keys[j];
+      entries[len(entries)] = innerPad2 + jsonStringify(k) + ": " + jsonStringifyPretty(objGet(val, k), depth + 1);
+    }
+    return "{\n" + arrayJoin(entries, ",\n") + "\n" + closePad2 + "}";
+  }
+  return jsonStringify(val);
+}
+
+export function lspCodeActions(uri, _text, range, diagnostics, opts) {
+  var filePath = uriToPath(uri);
+  var explicitManifest = hasProp(opts, "manifestPath") ? opts.manifestPath : nil;
+  var actions = [];
+
+  for (var i = 0; i < len(diagnostics); i += 1) {
+    var diag = diagnostics[i];
+    if (diag == nil || !hasProp(diag, "range") || !rangesOverlap(diag.range, range)) {
+      continue;
+    }
+    var dCode = hasProp(diag, "code") ? diag.code : "";
+    var dMsg = hasProp(diag, "message") ? diag.message : "";
+
+    var cap = extractBetweenQuotesAfter(dMsg, "requires capability '");
+    if ((dCode == "missing-capability" || cap != nil) && cap != nil) {
+      var manifestPath = resolveTargetManifestPath(filePath, explicitManifest);
+      if (manifestPath != nil) {
+        var raw = fsRead(manifestPath);
+        if (raw != nil) {
+          var parsed = jsonParse(raw);
+          if (typeOf(parsed) == "object") {
+            var perms = typeOf(objGet(parsed, "permissions")) == "object" ? objGet(parsed, "permissions") : {};
+            var rawScopes = typeOf(objGet(perms, "scopes")) == "array" ? objGet(perms, "scopes") : [];
+            var nextScopes = [];
+            var already = false;
+            for (var si = 0; si < len(rawScopes); si += 1) {
+              var s = rawScopes[si];
+              if (typeOf(s) == "string") {
+                if (s == cap) {
+                  already = true;
+                }
+                nextScopes[len(nextScopes)] = s;
+              }
+            }
+            if (!already) {
+              nextScopes[len(nextScopes)] = cap;
+              perms = objSet(perms, "scopes", nextScopes);
+              parsed = objSet(parsed, "permissions", perms);
+              var mLines = split(replace(raw, "\r\n", "\n"), "\n");
+              var lastLine = max(0, len(mLines) - 1);
+              var lastChar = len(mLines[lastLine]);
+              var changes = {};
+              changes[pathToUri(manifestPath)] = [
+                {
+                  range: {
+                    start: { line: 0, character: 0 },
+                    end: { line: lastLine, character: lastChar }
+                  },
+                  newText: jsonStringifyPretty(parsed, 0) + "\n"
+                }
+              ];
+              actions[len(actions)] = {
+                title: "Add '" + cap + "' capability to AppManifest.json",
+                kind: "quickfix",
+                diagnostics: [diag],
+                isPreferred: true,
+                edit: { changes: changes }
+              };
+            }
+          }
+        }
+      }
+    }
+
+    var unusedName = extractUnusedVarName(dMsg);
+    if ((dCode == "no-unused-vars" || unusedName != nil) && unusedName != nil && !startsWith(unusedName, "_")) {
+      var uChanges = {};
+      uChanges[uri] = [{ range: { start: diag.range.start, end: diag.range.start }, newText: "_" }];
+      actions[len(actions)] = {
+        title: "Prefix '" + unusedName + "' with '_' to ignore",
+        kind: "quickfix",
+        diagnostics: [diag],
+        edit: { changes: uChanges }
+      };
+    }
+  }
+
+  return actions;
+}

@@ -1,0 +1,277 @@
+// AST node constructors and built-in decorator classifier (mirrors classes/*.ts).
+
+export function makeExpressionStmt(expression, line) {
+  return { kind: "ExpressionStmt", expression: expression, line: line };
+}
+
+export function makePrintStmt(expression, line) {
+  return { kind: "PrintStmt", expression: expression, line: line };
+}
+
+export function makeVarStmt(name, initializer, isConst, line) {
+  return {
+    kind: "VarStmt",
+    name: name,
+    initializer: initializer,
+    isConst: isConst,
+    line: line
+  };
+}
+
+export function makeBlockStmt(statements, endLine, endOffset) {
+  return {
+    kind: "BlockStmt",
+    statements: statements,
+    endLine: endLine,
+    endOffset: endOffset
+  };
+}
+
+export function makeIfStmt(condition, thenBranch, elseBranch) {
+  return {
+    kind: "IfStmt",
+    condition: condition,
+    thenBranch: thenBranch,
+    elseBranch: elseBranch
+  };
+}
+
+export function makeWhileStmt(condition, body) {
+  return { kind: "WhileStmt", condition: condition, body: body };
+}
+
+export function makeForStmt(initializer, condition, increment, body) {
+  return {
+    kind: "ForStmt",
+    initializer: initializer,
+    condition: condition,
+    increment: increment,
+    body: body
+  };
+}
+
+export function makeForOfStmt(name, isConst, iterable, body) {
+  return {
+    kind: "ForOfStmt",
+    name: name,
+    isConst: isConst,
+    iterable: iterable,
+    body: body,
+    line: name.line
+  };
+}
+
+export function makeBreakStmt(keyword, isContinue) {
+  return {
+    kind: "BreakStmt",
+    keyword: keyword,
+    isContinue: isContinue,
+    line: keyword.line
+  };
+}
+
+export function makeFunctionStmt(name, params, body, endLine, endOffset, restParam, decorators) {
+  return {
+    kind: "FunctionStmt",
+    name: name,
+    params: params,
+    body: body,
+    restParam: restParam,
+    decorators: decorators,
+    originalName: nil,
+    endLine: endLine,
+    endOffset: endOffset
+  };
+}
+
+export function makeReturnStmt(keyword, value) {
+  return { kind: "ReturnStmt", keyword: keyword, value: value, line: keyword.line };
+}
+
+export function makeTryCatchStmt(tryBlock, catchParam, catchBlock, catchParamToken, tryEndLine, tryEndOffset, catchLine, endLine, endOffset) {
+  return {
+    kind: "TryCatchStmt",
+    tryBlock: tryBlock,
+    catchParam: catchParam,
+    catchBlock: catchBlock,
+    catchParamToken: catchParamToken,
+    tryEndLine: tryEndLine,
+    tryEndOffset: tryEndOffset,
+    catchLine: catchLine,
+    endLine: endLine,
+    endOffset: endOffset
+  };
+}
+
+export function makeImportStmt(keyword, specifiers, source) {
+  return {
+    kind: "ImportStmt",
+    keyword: keyword,
+    specifiers: specifiers,
+    source: source,
+    line: keyword.line
+  };
+}
+
+export function makeExportStmt(keyword, declaration, specifiers) {
+  return {
+    kind: "ExportStmt",
+    keyword: keyword,
+    declaration: declaration,
+    specifiers: specifiers,
+    line: keyword.line
+  };
+}
+
+export function makeLiteralExpr(value, raw, isTemplate) {
+  return { kind: "Literal", value: value, raw: raw, isTemplate: isTemplate };
+}
+
+export function makeUnaryExpr(operator, right) {
+  return { kind: "Unary", operator: operator, right: right, line: operator.line };
+}
+
+export function makeBinaryExpr(left, operator, right) {
+  return {
+    kind: "Binary",
+    left: left,
+    operator: operator,
+    right: right,
+    line: operator.line
+  };
+}
+
+export function makeGroupingExpr(expression) {
+  return { kind: "Grouping", expression: expression };
+}
+
+export function makeVariableExpr(name) {
+  return { kind: "Variable", name: name, line: name.line };
+}
+
+export function makeAssignExpr(name, value, compoundOp, compoundRhs) {
+  return {
+    kind: "Assign",
+    name: name,
+    value: value,
+    compoundOp: compoundOp,
+    compoundRhs: compoundRhs,
+    line: name.line
+  };
+}
+
+export function makeCallExpr(callee, paren, args) {
+  return { kind: "Call", callee: callee, paren: paren, arguments: args };
+}
+
+export function makeArrayExpr(elements, endLine) {
+  return { kind: "ArrayExpr", elements: elements, endLine: endLine };
+}
+
+export function makeObjectExpr(properties, endLine) {
+  return { kind: "ObjectExpr", properties: properties, endLine: endLine };
+}
+
+export function makeIndexExpr(objectExpr, indexExpr, token, member) {
+  return {
+    kind: "IndexExpr",
+    object: objectExpr,
+    index: indexExpr,
+    token: token,
+    member: member,
+    line: token.line
+  };
+}
+
+export function makeSetIndexExpr(target, value, equals, operator) {
+  return {
+    kind: "SetIndex",
+    target: target,
+    value: value,
+    equals: equals,
+    operator: operator,
+    line: equals.line
+  };
+}
+
+export function makeTernaryExpr(condition, question, thenBranch, elseBranch) {
+  return {
+    kind: "TernaryExpr",
+    condition: condition,
+    question: question,
+    thenBranch: thenBranch,
+    elseBranch: elseBranch,
+    line: question.line
+  };
+}
+
+export function makeTemplateLiteralExpr(parts, token) {
+  return { kind: "TemplateLiteralExpr", parts: parts, token: token, line: token.line };
+}
+
+export function makeFunctionExpr(keyword, name, params, body, endLine, endOffset, restParam) {
+  return {
+    kind: "FunctionExpr",
+    keyword: keyword,
+    name: name,
+    params: params,
+    body: body,
+    restParam: restParam,
+    line: keyword.line,
+    startOffset: keyword.startOffset,
+    endLine: endLine,
+    endOffset: endOffset
+  };
+}
+
+export function makeDecorator(at, expression, endOffset) {
+  return {
+    kind: "Decorator",
+    at: at,
+    expression: expression,
+    line: at.line,
+    startOffset: at.startOffset,
+    endOffset: endOffset
+  };
+}
+
+export function classifyBuiltinDecorator(dec, isShadowed) {
+  var expr = dec.expression;
+  var ident = nil;
+  var args = [];
+  if (expr.kind == "Variable") {
+    ident = expr.name;
+  } else if (expr.kind == "Call" && expr.callee.kind == "Variable") {
+    ident = expr.callee.name;
+    args = expr.arguments;
+  }
+
+  if (ident != nil && !isShadowed(ident.lexeme)) {
+    if (ident.lexeme == "handler") {
+      return {
+        kind: "handler",
+        nameExpr: len(args) > 0 ? args[0] : nil,
+        args: args,
+        token: ident
+      };
+    }
+    if (ident.lexeme == "on") {
+      return {
+        kind: "on",
+        eventExpr: len(args) > 0 ? args[0] : nil,
+        args: args,
+        token: ident
+      };
+    }
+    if (ident.lexeme == "deprecated") {
+      return {
+        kind: "deprecated",
+        messageExpr: len(args) > 0 ? args[0] : nil,
+        args: args,
+        token: ident
+      };
+    }
+  }
+
+  return { kind: "custom", expr: expr };
+}

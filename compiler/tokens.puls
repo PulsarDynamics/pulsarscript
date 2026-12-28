@@ -1,0 +1,197 @@
+// TokenType constants, keyword lookup, token constructors, and structured diagnostics.
+
+export const TT = {
+  VAR: "VAR",
+  IF: "IF",
+  ELSE: "ELSE",
+  WHILE: "WHILE",
+  NIL: "NIL",
+  FOR: "FOR",
+  PRINT: "PRINT",
+  FUNCTION: "FUNCTION",
+  RETURN: "RETURN",
+  TRY: "TRY",
+  CATCH: "CATCH",
+  BREAK: "BREAK",
+  CONTINUE: "CONTINUE",
+  CONST: "CONST",
+  IMPORT: "IMPORT",
+  EXPORT: "EXPORT",
+  IDENTIFIER: "IDENTIFIER",
+  NUMBER: "NUMBER",
+  STRING: "STRING",
+  TEMPLATE_STRING: "TEMPLATE_STRING",
+  TEMPLATE_HEAD: "TEMPLATE_HEAD",
+  TEMPLATE_MIDDLE: "TEMPLATE_MIDDLE",
+  TEMPLATE_TAIL: "TEMPLATE_TAIL",
+  FALSE: "FALSE",
+  TRUE: "TRUE",
+  PLUS: "PLUS",
+  MINUS: "MINUS",
+  STAR: "STAR",
+  SLASH: "SLASH",
+  PERCENT: "PERCENT",
+  PLUS_EQUAL: "PLUS_EQUAL",
+  MINUS_EQUAL: "MINUS_EQUAL",
+  STAR_EQUAL: "STAR_EQUAL",
+  SLASH_EQUAL: "SLASH_EQUAL",
+  PERCENT_EQUAL: "PERCENT_EQUAL",
+  EQUAL: "EQUAL",
+  EQUAL_EQUAL: "EQUAL_EQUAL",
+  BANG_EQUAL: "BANG_EQUAL",
+  GREATER: "GREATER",
+  GREATER_EQUAL: "GREATER_EQUAL",
+  LESS: "LESS",
+  LESS_EQUAL: "LESS_EQUAL",
+  AND: "AND",
+  OR: "OR",
+  BANG: "BANG",
+  LEFT_PAREN: "LEFT_PAREN",
+  RIGHT_PAREN: "RIGHT_PAREN",
+  LEFT_BRACE: "LEFT_BRACE",
+  RIGHT_BRACE: "RIGHT_BRACE",
+  LEFT_BRACKET: "LEFT_BRACKET",
+  RIGHT_BRACKET: "RIGHT_BRACKET",
+  COMMA: "COMMA",
+  DOT: "DOT",
+  COLON: "COLON",
+  SEMICOLON: "SEMICOLON",
+  QUESTION: "QUESTION",
+  AT: "AT",
+  DOT_DOT_DOT: "DOT_DOT_DOT",
+  EOF: "EOF"
+};
+
+export const KEYWORDS = {
+  "var": "VAR",
+  "if": "IF",
+  "else": "ELSE",
+  "while": "WHILE",
+  "for": "FOR",
+  "print": "PRINT",
+  "function": "FUNCTION",
+  "return": "RETURN",
+  "true": "TRUE",
+  "false": "FALSE",
+  "nil": "NIL",
+  "try": "TRY",
+  "catch": "CATCH",
+  "break": "BREAK",
+  "continue": "CONTINUE",
+  "const": "CONST",
+  "import": "IMPORT",
+  "export": "EXPORT"
+};
+
+export function lookupKeyword(word) {
+  return objHas(KEYWORDS, word) ? objGet(KEYWORDS, word) : nil;
+}
+
+export function makeToken(type, lexeme, literal, line, column, endLine, endColumn, startOffset, endOffset) {
+  return {
+    type: type,
+    lexeme: lexeme,
+    literal: literal,
+    line: line,
+    column: column,
+    endLine: endLine,
+    endColumn: endColumn,
+    startOffset: startOffset,
+    endOffset: endOffset
+  };
+}
+
+export function makeDiagBag() {
+  return { errors: [], warnings: [] };
+}
+
+export function addError(bag, kind, token, message) {
+  var errs = bag.errors;
+  var lineNum = token != nil && token.line != nil ? token.line : 0;
+  var colNum = token != nil && token.column != nil ? token.column : 0;
+  var tokFile = token != nil && objHas(token, "file") ? token.file : nil;
+  errs[len(errs)] = {
+    kind: kind,
+    token: token,
+    file: tokFile,
+    line: lineNum,
+    column: colNum,
+    message: message
+  };
+  return objSet(bag, "errors", errs);
+}
+
+export function addWarning(bag, line, column, message) {
+  var warns = bag.warnings;
+  warns[len(warns)] = { line: line, column: column, message: message };
+  return objSet(bag, "warnings", warns);
+}
+
+function findColumnInLine(lineStr, lexeme) {
+  if (lexeme == nil || len(lexeme) == 0) {
+    return 0;
+  }
+  var idx = indexOf(lineStr, lexeme);
+  if (idx >= 0) {
+    return idx;
+  }
+  return 0;
+}
+
+export function formatError(source, token, message, errorType) {
+  var normalized = replace(source, "\r\n", "\n");
+  var lines = split(normalized, "\n");
+  var parts = [];
+  var lineNum = token != nil && token.line != nil ? token.line : 0;
+  var tokCol = token != nil && token.column != nil ? token.column : 0;
+  var tokFile = token != nil && objHas(token, "file") && token.file != nil && token.file != "" ? token.file : "";
+  var fileInfo = tokFile != "" ? " in " + tokFile : "";
+  var tokLexeme = "";
+  if (token != nil) {
+    if (objHas(token, "originalLexeme") && token.originalLexeme != nil) {
+      tokLexeme = token.originalLexeme;
+    } else if (token.lexeme != nil) {
+      tokLexeme = token.lexeme;
+    }
+  }
+  var colInfo = tokCol > 0 ? ", col " + string(tokCol) : "";
+
+  if (lineNum > 0) {
+    parts[len(parts)] = "\n" + errorType + " Error" + fileInfo + " at line " + string(lineNum) + colInfo + ":";
+  } else {
+    parts[len(parts)] = "\n" + errorType + " Error" + fileInfo + ":";
+  }
+  parts[len(parts)] = message;
+  parts[len(parts)] = "";
+
+  if (lineNum > 0 && lineNum <= len(lines)) {
+    var lineIndex = lineNum - 1;
+    var errorLine = lines[lineIndex];
+    var maxLine = min(len(lines), lineNum + 1);
+    var gutterWidth = max(4, len(string(maxLine)));
+    if (lineIndex > 0) {
+      parts[len(parts)] = "  " + padStart(string(lineNum - 1), gutterWidth, " ") + " | " + lines[lineIndex - 1];
+    }
+    parts[len(parts)] = "> " + padStart(string(lineNum), gutterWidth, " ") + " | " + errorLine;
+    var column = tokCol > 0 ? tokCol - 1 : findColumnInLine(errorLine, tokLexeme);
+    if (column >= 0) {
+      var indent = repeat(" ", gutterWidth + 5);
+      var lineLen = len(errorLine);
+      for (var ci = 0; ci < column; ci += 1) {
+        if (ci < lineLen && substr(errorLine, ci, 1) == "\t") {
+          indent = indent + "\t";
+        } else {
+          indent = indent + " ";
+        }
+      }
+      var carets = repeat("^", max(1, len(tokLexeme)));
+      parts[len(parts)] = indent + carets;
+    }
+    if (lineIndex < len(lines) - 1) {
+      parts[len(parts)] = "  " + padStart(string(lineNum + 1), gutterWidth, " ") + " | " + lines[lineIndex + 1];
+    }
+  }
+
+  parts[len(parts)] = "";
+  return arrayJoin(parts, "\n");
+}

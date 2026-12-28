@@ -1,0 +1,231 @@
+// Self-hosted PulsarScript compiler driver & host entry point.
+
+import { loadHostRegistry } from "./hostapi.puls";
+import { formatError } from "./tokens.puls";
+import { parseSourceWithFile } from "./parser.puls";
+import { hasModuleStatements, linkModule, pathBasename } from "./linker.puls";
+import { analyzeProgram } from "./analyzer.puls";
+import { COMPILER_VERSION, compileChunk, serializeBytecodeFile } from "./codegen.puls";
+import { formatSource } from "../tools/formatter.puls";
+import { lintSource } from "../tools/linter.puls";
+import { validateManifest } from "../tools/manifest_validator.puls";
+import { lspDiagnostics, lspCompletions, lspHover, lspDefinition, lspSignatureHelp, lspDocumentSymbols, lspFormattingEdits, lspCodeActions } from "../tools/lsp_analysis.puls";
+
+var M_REGISTRY = nil;
+
+function entryBasename(p) {
+  if (startsWith(p, "<")) {
+    return p;
+  }
+  return pathBasename(p);
+}
+
+function formatErrorList(defaultSrc, fileSources, errs, defaultKind) {
+  var out = [];
+  for (var i = 0; i < len(errs); i += 1) {
+    var e = errs[i];
+    var kindLabel = e.kind == "parse" ? "Parse" : (e.kind == "semantic" ? "Semantic" : defaultKind);
+    var errFile = nil;
+    if (e.token != nil && objHas(e.token, "file") && e.token.file != nil && e.token.file != "") {
+      errFile = e.token.file;
+    } else if (objHas(e, "file") && e.file != nil && e.file != "") {
+      errFile = e.file;
+    }
+    var errSrc = errFile != nil && fileSources != nil && objHas(fileSources, errFile) ? objGet(fileSources, errFile) : defaultSrc;
+    out[len(out)] = formatError(errSrc, e.token, e.message, kindLabel);
+  }
+  return out;
+}
+
+@handler("initCompiler")
+export function initCompiler(hostApiJson) {
+  M_REGISTRY = loadHostRegistry(hostApiJson);
+  return { ok: true, count: len(M_REGISTRY.list), version: COMPILER_VERSION };
+}
+
+export function compileSource(req) {
+  if (M_REGISTRY == nil && objHas(req, "hostApiJson") && req.hostApiJson != nil) {
+    M_REGISTRY = loadHostRegistry(req.hostApiJson);
+  }
+  if (M_REGISTRY == nil) {
+    var noRegMsg = "Host API registry not initialized.";
+    return {
+      ok: false,
+      stage: "compile",
+      errors: [{ kind: "compile", line: 0, column: 0, message: noRegMsg }],
+      formattedErrors: [noRegMsg],
+      warnings: [],
+      bytecodeJson: nil
+    };
+  }
+
+  var entryPath = objHas(req, "entryPath") && req.entryPath != nil ? req.entryPath : "<memory>.puls";
+  var files = objHas(req, "files") ? req.files : nil;
+  var src = objHas(req, "source") ? req.source : nil;
+  if (src == nil) {
+    if (files != nil && objHas(files, entryPath)) {
+      src = objGet(files, entryPath);
+    } else {
+      src = fsRead(entryPath);
+    }
+  }
+  if (src == nil) {
+    var readMsg = "Cannot read source '" + entryPath + "'.";
+    return {
+      ok: false,
+      stage: "compile",
+      errors: [{ kind: "compile", line: 0, column: 0, message: readMsg }],
+      formattedErrors: [readMsg],
+      warnings: [],
+      bytecodeJson: nil
+    };
+  }
+
+  var isCheck = objHas(req, "check") && req.check == true;
+  var isDebug = objHas(req, "debug") && req.debug == true;
+  var emitMap = isDebug || (objHas(req, "emitSourcemap") && req.emitSourcemap == true);
+  var ver = objHas(req, "compilerVersion") && req.compilerVersion != nil ? req.compilerVersion : COMPILER_VERSION;
+
+  var entryDisplay = entryBasename(entryPath);
+  var fileSources = {};
+  fileSources[entryDisplay] = src;
+
+  var parsed = parseSourceWithFile(src, entryDisplay);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      stage: "parse",
+      errors: parsed.errors,
+      formattedErrors: formatErrorList(src, fileSources, parsed.errors, "Parse"),
+      warnings: [],
+      bytecodeJson: nil
+    };
+  }
+
+  var stmts = parsed.statements;
+  var sources = [];
+  if (hasModuleStatements(stmts)) {
+    var linked = linkModule(entryPath, { entrySource: src, files: files });
+    if (objHas(linked, "fileSources") && linked.fileSources != nil) {
+      fileSources = objMerge(fileSources, linked.fileSources);
+    }
+    if (!linked.ok) {
+      var errLabel = linked.stage == "parse" ? "Parse" : "Semantic";
+      return {
+        ok: false,
+        stage: linked.stage,
+        errors: linked.errors,
+        formattedErrors: formatErrorList(src, fileSources, linked.errors, errLabel),
+        warnings: [],
+        bytecodeJson: nil
+      };
+    }
+    stmts = linked.statements;
+    sources = linked.sources;
+  }
+
+  var sem = analyzeProgram(stmts, M_REGISTRY);
+  if (!sem.ok) {
+    return {
+      ok: false,
+      stage: "semantic",
+      errors: sem.errors,
+      formattedErrors: formatErrorList(src, fileSources, sem.errors, "Semantic"),
+      warnings: sem.warnings,
+      bytecodeJson: nil
+    };
+  }
+
+  if (isCheck) {
+    return {
+      ok: true,
+      stage: "ok",
+      errors: [],
+      formattedErrors: [],
+      warnings: sem.warnings,
+      bytecodeJson: nil
+    };
+  }
+
+  var comp = compileChunk(stmts, sources, M_REGISTRY, { debug: isDebug });
+  if (!comp.ok) {
+    return {
+      ok: false,
+      stage: "semantic",
+      errors: comp.errors,
+      formattedErrors: formatErrorList(src, fileSources, comp.errors, "Semantic"),
+      warnings: sem.warnings,
+      bytecodeJson: nil
+    };
+  }
+
+  var bytecodeJson = serializeBytecodeFile(comp.chunk, src, ver, emitMap);
+  return {
+    ok: true,
+    stage: "ok",
+    errors: [],
+    formattedErrors: [],
+    warnings: sem.warnings,
+    bytecodeJson: bytecodeJson
+  };
+}
+
+@handler("compileEntry")
+function compileEntry(req) {
+  return compileSource(req);
+}
+
+@handler("formatSource")
+function handleFormatSource(source, filePath) {
+  return formatSource(source, filePath);
+}
+
+@handler("lintSource")
+function handleLintSource(source, opts) {
+  return lintSource(source, opts, M_REGISTRY);
+}
+
+@handler("validateManifest")
+function handleValidateManifest(manifest) {
+  return validateManifest(manifest);
+}
+
+@handler("lspDiagnostics")
+function handleLspDiagnostics(uri, text, opts) {
+  return lspDiagnostics(uri, text, opts, M_REGISTRY);
+}
+
+@handler("lspCompletions")
+function handleLspCompletions(uri, text, position) {
+  return lspCompletions(uri, text, position, M_REGISTRY);
+}
+
+@handler("lspHover")
+function handleLspHover(uri, text, position) {
+  return lspHover(uri, text, position, M_REGISTRY);
+}
+
+@handler("lspDefinition")
+function handleLspDefinition(uri, text, position) {
+  return lspDefinition(uri, text, position);
+}
+
+@handler("lspSignatureHelp")
+function handleLspSignatureHelp(uri, text, position) {
+  return lspSignatureHelp(uri, text, position, M_REGISTRY);
+}
+
+@handler("lspDocumentSymbols")
+function handleLspDocumentSymbols(text) {
+  return lspDocumentSymbols(text);
+}
+
+@handler("lspFormattingEdits")
+function handleLspFormattingEdits(text) {
+  return lspFormattingEdits(text);
+}
+
+@handler("lspCodeActions")
+function handleLspCodeActions(uri, text, rng, diagnostics, opts) {
+  return lspCodeActions(uri, text, rng, diagnostics, opts);
+}

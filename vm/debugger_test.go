@@ -187,3 +187,104 @@ func TestDebuggerStepInTryCatchAndUpvalues(t *testing.T) {
 		t.Fatalf("expected [6, runtime], got %v", out)
 	}
 }
+
+func TestDebuggerIPFunctionBreakpointsAndMutations(t *testing.T) {
+	src := strings.Join([]string{
+		`var factor = 2;`,
+		`function helper(x) {`,
+		`  var doubled = x * factor;`,
+		`  return doubled;`,
+		`}`,
+		`function main(a) {`,
+		`  return helper(a);`,
+		`}`,
+		`registerHandler("main", main);`,
+	}, "\n")
+	mod := compileDebugModule(t, src)
+	d := DisassembleStructured(mod)
+	var helperRetIPs []int
+	for _, fn := range d.Functions {
+		if fn.Name == "helper" {
+			helperRetIPs = fn.RetIPs
+		}
+	}
+	if len(helperRetIPs) == 0 {
+		t.Fatal("expected at least one retIP in helper")
+	}
+
+	vm := NewVM(mod, HostCallbacks{})
+	if err := vm.Run(); err != nil {
+		t.Fatal(err)
+	}
+	dbg := NewDebugger(vm)
+
+	// 1. Mutate return value at OpReturn IP breakpoint.
+	dbg.AddIPBreakpoint(helperRetIPs[0])
+	if err := vm.PrepareHandlerCall("main", []Value{Number(5)}); err != nil {
+		t.Fatal(err)
+	}
+	snap := dbg.Continue()
+	if snap.Reason != "breakpoint" || snap.IP != helperRetIPs[0] || snap.Opcode != "RETURN" {
+		t.Fatalf("expected RETURN breakpoint at ip %d, got reason=%q ip=%d op=%q", helperRetIPs[0], snap.Reason, snap.IP, snap.Opcode)
+	}
+	if err := dbg.SetReturnValue(Number(69)); err != nil {
+		t.Fatalf("SetReturnValue: %v", err)
+	}
+	snap = dbg.Continue()
+	if !snap.Halted || snap.Reason != "halted" {
+		t.Fatalf("expected halted after continue, got %+v", snap)
+	}
+	top, ok := vm.TopOfStack()
+	if !ok || top.Number() != 69 {
+		t.Fatalf("expected mutated return value 69, got (%v, %v)", top, ok)
+	}
+
+	// 2. Function entry breakpoint + SetGlobal + SetLocal + error on SetReturnValue when not on RETURN.
+	dbg.ClearBreakpoints()
+	dbg.ResetBudgets()
+	dbg.AddFunctionBreakpoint("helper", false)
+	if err := vm.PrepareHandlerCall("main", []Value{Number(5)}); err != nil {
+		t.Fatal(err)
+	}
+	snap = dbg.Continue()
+	if snap.Reason != "breakpoint" || snap.Frames[0].Name != "helper" {
+		t.Fatalf("expected breakpoint at helper entry, got reason=%q frame=%q", snap.Reason, snap.Frames[0].Name)
+	}
+	if err := dbg.SetReturnValue(Number(1)); err == nil {
+		t.Fatal("expected SetReturnValue error when not paused on RETURN")
+	}
+	if err := dbg.SetGlobal("factor", Number(10)); err != nil {
+		t.Fatalf("SetGlobal: %v", err)
+	}
+	if err := dbg.SetLocal(0, "x", Number(4)); err != nil {
+		t.Fatalf("SetLocal: %v", err)
+	}
+	snap = dbg.Continue()
+	if !snap.Halted {
+		t.Fatalf("expected halted, got %+v", snap)
+	}
+	top, ok = vm.TopOfStack()
+	if !ok || top.Number() != 40 {
+		t.Fatalf("expected 4*10=40 after SetLocal/SetGlobal, got (%v, %v)", top, ok)
+	}
+
+	// 3. Function onReturn breakpoint.
+	dbg.ClearBreakpoints()
+	dbg.ResetBudgets()
+	dbg.AddFunctionBreakpoint("helper", true)
+	if err := vm.PrepareHandlerCall("main", []Value{Number(3)}); err != nil {
+		t.Fatal(err)
+	}
+	snap = dbg.Continue()
+	if snap.Reason != "breakpoint" || snap.Opcode != "RETURN" || snap.Frames[0].Name != "helper" {
+		t.Fatalf("expected helper RETURN breakpoint, got reason=%q op=%q frame=%q", snap.Reason, snap.Opcode, snap.Frames[0].Name)
+	}
+	if err := dbg.SetReturnValue(Number(123)); err != nil {
+		t.Fatalf("SetReturnValue: %v", err)
+	}
+	snap = dbg.Continue()
+	top, _ = vm.TopOfStack()
+	if !snap.Halted || top.Number() != 123 {
+		t.Fatalf("expected 123, got halted=%v top=%v", snap.Halted, top)
+	}
+}
