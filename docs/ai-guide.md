@@ -1,6 +1,6 @@
 # AI Coding Agent Guide for PulsarScript
 
-This guide helps AI coding agents generate valid, idiomatic, sandbox-safe **PulsarScript v1.3** (`SPEC v1.0`, **Bytecode v4**) applications on the first attempt.
+This guide helps AI coding agents generate valid, idiomatic, sandbox-safe **PulsarScript v1.4** (`SPEC v1.0`, **Bytecode v4**) applications on the first attempt.
 
 - **Machine-readable index**: `/llms.txt` and `/llms-full.txt`
 - **Version contract**: `/schemas/version-metadata.json`

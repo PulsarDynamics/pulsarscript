@@ -1,7 +1,7 @@
 // Generates site/site-data.js, site/docs-data.js, site/schemas/*.json, site/docs/*.md,
 // site/llms*.txt, site/robots.txt, site/sitemap.xml, and pre-rendered HTML blocks.
 // Run: bun run gen:site
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { HOST_FUNCTIONS, type HostFunction } from "../HostApi";
 import { Lexer } from "../Lexer";
@@ -825,6 +825,11 @@ const securityMarkdown = readFileSync(resolve("docs/security.md"), "utf8");
 const errorsMarkdown = readFileSync(resolve("docs/errors.md"), "utf8");
 const aiGuideMarkdown = readFileSync(resolve("docs/ai-guide.md"), "utf8");
 const benchmarksMarkdown = readFileSync(resolve("docs/benchmarks.md"), "utf8");
+const gettingStartedMarkdown = readFileSync(resolve("docs/getting-started.md"), "utf8");
+const languageRefMarkdown = readFileSync(resolve("docs/language-reference.md"), "utf8");
+const stdlibManualMarkdown = readFileSync(resolve("docs/standard-library.md"), "utf8");
+const toolingEcosystemMarkdown = readFileSync(resolve("docs/tooling-and-ecosystem.md"), "utf8");
+const releaseNotesMarkdown = readFileSync(resolve("docs/release-notes-and-migration.md"), "utf8");
 const fileManagerRefPuls = readFileSync(resolve("examples/file-manager-reference.puls"), "utf8");
 const fileManagerUtilsPuls = readFileSync(resolve("examples/file-manager-utils.puls"), "utf8");
 
@@ -1081,12 +1086,30 @@ writeFileSync(join(docsDir, "security.md"), securityMarkdown, "utf8");
 writeFileSync(join(docsDir, "errors.md"), errorsMarkdown, "utf8");
 writeFileSync(join(docsDir, "ai-guide.md"), aiGuideMarkdown, "utf8");
 writeFileSync(join(docsDir, "benchmarks.md"), benchmarksMarkdown, "utf8");
+writeFileSync(join(docsDir, "getting-started.md"), gettingStartedMarkdown, "utf8");
+writeFileSync(join(docsDir, "language-reference.md"), languageRefMarkdown, "utf8");
+writeFileSync(join(docsDir, "standard-library.md"), stdlibManualMarkdown, "utf8");
+writeFileSync(join(docsDir, "tooling-and-ecosystem.md"), toolingEcosystemMarkdown, "utf8");
+writeFileSync(join(docsDir, "release-notes-and-migration.md"), releaseNotesMarkdown, "utf8");
 writeFileSync(join(docsDir, "stdlib.md"), stdlibMarkdown, "utf8");
 writeFileSync(join(docsDir, "host-api.md"), hostApiMarkdown, "utf8");
 writeFileSync(join(docsDir, "manifest.md"), manifestMarkdown, "utf8");
 writeFileSync(join(docsDir, "examples.md"), examplesMarkdown, "utf8");
 writeFileSync(join(docsExamplesDir, "file-manager-reference.puls"), fileManagerRefPuls, "utf8");
 writeFileSync(join(docsExamplesDir, "file-manager-utils.puls"), fileManagerUtilsPuls, "utf8");
+
+// --- Copy compiled Typst PDF manuals into site/pdf/ ---
+const srcPdfDir = resolve("docs/pdf");
+const sitePdfDir = join(siteDir, "pdf");
+mkdirSync(sitePdfDir, { recursive: true });
+const copiedPdfs: string[] = [];
+if (existsSync(srcPdfDir)) {
+  for (const name of readdirSync(srcPdfDir).sort()) {
+    if (!name.endsWith(".pdf")) continue;
+    copyFileSync(join(srcPdfDir, name), join(sitePdfDir, name));
+    copiedPdfs.push(name);
+  }
+}
 
 // --- AI discovery files at site root ---
 const SITE_ORIGIN = "https://pulsarscript.pulsarsoftwares.com";
@@ -1115,6 +1138,20 @@ PulsarScript has three layers:
 - [AppManifest Reference](${SITE_ORIGIN}/docs/manifest.md): Bundle manifest fields and example AppManifest.json.
 - [Verified Examples](${SITE_ORIGIN}/docs/examples.md): Compiled showcase programs and conformance cases.
 - [Benchmarks & Reproduction](${SITE_ORIGIN}/docs/benchmarks.md): Apple M1 Pro measurements and Go benchmark commands.
+- [Getting Started Manual](${SITE_ORIGIN}/docs/getting-started.md): Step-by-step onboarding and idioms guide.
+- [Language Reference Manual](${SITE_ORIGIN}/docs/language-reference.md): Complete syntax, types, semantics, and edge cases.
+- [Standard Library Manual](${SITE_ORIGIN}/docs/standard-library.md): Complete built-in modules, functions, parameters, and errors.
+- [Tooling & Ecosystem Guide](${SITE_ORIGIN}/docs/tooling-and-ecosystem.md): pulsarc, formatter, linter, LSP, VS Code, and WASM setup.
+- [Release Notes & Migration Guide](${SITE_ORIGIN}/docs/release-notes-and-migration.md): Version history, v1.4.1 changes, and upgrade steps.
+
+## PDF Handbooks
+
+- [Complete Handbook (PDF)](${SITE_ORIGIN}/pdf/pulsarscript-handbook.pdf): Combined Typst PDF handbook covering all 5 manuals.
+- [Getting Started (PDF)](${SITE_ORIGIN}/pdf/getting-started.pdf)
+- [Language Reference (PDF)](${SITE_ORIGIN}/pdf/language-reference.pdf)
+- [Standard Library (PDF)](${SITE_ORIGIN}/pdf/standard-library.pdf)
+- [Tooling & Ecosystem (PDF)](${SITE_ORIGIN}/pdf/tooling-and-ecosystem.pdf)
+- [Release Notes & Migration (PDF)](${SITE_ORIGIN}/pdf/release-notes-and-migration.pdf)
 
 ## Machine-Readable Schemas & Metadata (JSON)
 
@@ -1207,12 +1244,18 @@ const sitemapUrls = [
   "/docs/errors.md",
   "/docs/ai-guide.md",
   "/docs/benchmarks.md",
+  "/docs/getting-started.md",
+  "/docs/language-reference.md",
+  "/docs/standard-library.md",
+  "/docs/tooling-and-ecosystem.md",
+  "/docs/release-notes-and-migration.md",
   "/docs/stdlib.md",
   "/docs/host-api.md",
   "/docs/manifest.md",
   "/docs/examples.md",
   "/docs/examples/file-manager-reference.puls",
   "/docs/examples/file-manager-utils.puls",
+  ...copiedPdfs.map((name) => `/pdf/${name}`),
   "/schemas/version-metadata.json",
   "/schemas/hostapi.json",
   "/schemas/stdlib.json",
@@ -1546,15 +1589,24 @@ function replaceMarkerBlock(html: string, id: string, replacement: string): stri
 }
 
 const indexHtmlPath = join(siteDir, "index.html");
-const indexHtml = readFileSync(indexHtmlPath, "utf8");
+let indexHtml = readFileSync(indexHtmlPath, "utf8");
 if (indexHtml.includes("<!-- gen:api-rows:begin -->")) {
-  const updatedIndex = replaceMarkerBlock(indexHtml, "api-rows", renderIndexApiRows());
-  writeFileSync(indexHtmlPath, updatedIndex, "utf8");
+  indexHtml = replaceMarkerBlock(indexHtml, "api-rows", renderIndexApiRows());
 }
+if (indexHtml.includes("<!-- gen:index-version-pill:begin -->")) {
+  indexHtml = replaceMarkerBlock(indexHtml, "index-version-pill", `v${pkg.version}`);
+}
+if (indexHtml.includes("<!-- gen:index-footer-version:begin -->")) {
+  indexHtml = replaceMarkerBlock(indexHtml, "index-footer-version", `PulsarScript v${pkg.version}`);
+}
+writeFileSync(indexHtmlPath, indexHtml, "utf8");
 
 const docsHtmlPath = join(siteDir, "docs.html");
 let docsHtml = readFileSync(docsHtmlPath, "utf8");
 if (docsHtml.includes("<!-- gen:docs-first-app:begin -->")) {
+  if (docsHtml.includes("<!-- gen:docs-version-tag:begin -->")) {
+    docsHtml = replaceMarkerBlock(docsHtml, "docs-version-tag", `v${pkg.version} · Docs`);
+  }
   docsHtml = replaceMarkerBlock(
     docsHtml,
     "docs-search-meta",
@@ -1573,6 +1625,9 @@ if (docsHtml.includes("<!-- gen:docs-first-app:begin -->")) {
   docsHtml = replaceMarkerBlock(docsHtml, "docs-manifest", renderDocsManifestHtml());
   docsHtml = replaceMarkerBlock(docsHtml, "docs-examples", renderDocsExamplesHtml());
   docsHtml = replaceMarkerBlock(docsHtml, "docs-benchmarks", renderMarkdownHtml(benchmarksMarkdown, false));
+  if (docsHtml.includes("<!-- gen:docs-release-notes:begin -->")) {
+    docsHtml = replaceMarkerBlock(docsHtml, "docs-release-notes", renderMarkdownHtml(releaseNotesMarkdown, true));
+  }
   docsHtml = replaceMarkerBlock(docsHtml, "docs-spec", renderMarkdownHtml(specMarkdown, false));
   writeFileSync(docsHtmlPath, docsHtml, "utf8");
 }

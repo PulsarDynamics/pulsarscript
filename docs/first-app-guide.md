@@ -1,6 +1,6 @@
 # Build Your First PulsarOS App: Disk Peek
 
-This guide walks you from zero to a tested, formatted, linted, and debugged PulsarOS app using **PulsarScript v1.3** (`SPEC.md` v1.0, Bytecode v4).
+This guide walks you from zero to a tested, formatted, linted, and debugged PulsarOS app using **PulsarScript v1.4** (`SPEC.md` v1.0, Bytecode v4).
 
 By the end, you will have **Disk Peek** (`com.example.disk-peek`): a multi-module app with an RPC handler `largestFiles(dir)` that lists a directory via `fsList`, filters out subfolders, sorts files descending by byte size, keeps the top three, and formats a multi-line summary with native `\n` string escapes.
 

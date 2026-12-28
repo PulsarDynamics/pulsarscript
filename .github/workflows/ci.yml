@@ -56,6 +56,14 @@ jobs:
         with:
           go-version-file: vm/go.mod
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install TypeScript compiler dependencies for VM tests
+        working-directory: .
+        run: bun install --frozen-lockfile
+
       - name: gofmt
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
 

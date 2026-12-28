@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <script>try{var s=localStorage.getItem("color-scheme");if(s==="light"||s==="dark")document.querySelector('meta[name="color-scheme"]').content=s;}catch(e){}</script>
   <title>PulsarScript Documentation — Language, Go VM Runtime, Security, Host API &amp; AI Guide</title>
-  <meta name="description" content="Complete developer and AI-agent documentation for PulsarScript v1.3: First-App Guide, Quick Reference, Decorators Guide, AI Guide, Security & Threat Model, Error Reference, 100-function Registry, AppManifest schema, Benchmarks, and SPEC v1.0.">
+  <meta name="description" content="Complete developer and AI-agent documentation for PulsarScript v1.4: PDF handbooks, Getting Started, Language Reference, Standard Library, Tooling, Release Notes, Security, Error Reference, 100-function Registry, AppManifest schema, Benchmarks, and SPEC v1.0.">
   <link rel="icon" type="image/png" href="./pulsar-logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -23,7 +23,9 @@
       <a class="site-logo" href="./index.html">
         <img src="./pulsar-logo.png" alt="" width="34" height="34" class="logo-img">
         <span>PulsarScript</span>
-        <span class="version-pill" id="docs-version-tag">v1.3.0 · Docs</span>
+        <span class="version-pill" id="docs-version-tag"><!-- gen:docs-version-tag:begin -->
+v1.4.1 · Docs
+<!-- gen:docs-version-tag:end --></span>
       </a>
 
       <div class="header-actions">
@@ -69,6 +71,7 @@
         </search>
         <nav class="docs-toc" aria-label="Documentation sections">
           <span class="docs-toc-heading">Getting Started</span>
+          <a href="#pdf-manuals">PDF Manuals</a>
           <a href="#first-app">First-App Guide</a>
           <a href="#quick-reference">Quick Reference</a>
 
@@ -92,6 +95,7 @@
           <span class="docs-toc-heading">Reference</span>
           <a href="#examples">Conformance Examples</a>
           <a href="#benchmarks">Benchmarks</a>
+          <a href="#release-notes">Release Notes</a>
           <a href="#machine-readable">Machine-Readable &amp; AI</a>
         </nav>
       </aside>
@@ -126,6 +130,7 @@
           </div>
 
           <div class="docs-static-links" aria-label="Direct machine-readable entry points">
+            <a class="badge badge-cap" href="./pdf/pulsarscript-handbook.pdf">PDF Handbook</a>
             <a class="badge badge-core" href="./llms.txt">llms.txt</a>
             <a class="badge badge-core" href="./llms-full.txt">llms-full.txt</a>
             <a class="badge badge-cap" href="./schemas/version-metadata.json">version-metadata.json</a>
@@ -134,6 +139,21 @@
           </div>
         </header>
 
+        <section id="pdf-manuals" class="docs-section" aria-labelledby="pdf-manuals-heading">
+          <div class="docs-section-bar">
+            <h2 id="pdf-manuals-heading">Typst PDF Handbooks &amp; Manuals</h2>
+            <span class="badge badge-cap">Compiled with Typst · v1.4.1</span>
+          </div>
+          <div class="ai-links-grid">
+            <a class="ai-resource-link" href="./pdf/pulsarscript-handbook.pdf"><code>pulsarscript-handbook.pdf</code><span>Combined PDF handbook (all 5 manuals)</span></a>
+            <a class="ai-resource-link" href="./pdf/getting-started.pdf"><code>getting-started.pdf</code><span>Onboarding, idioms &amp; mental models</span></a>
+            <a class="ai-resource-link" href="./pdf/language-reference.pdf"><code>language-reference.pdf</code><span>Syntax, types, semantics &amp; edge cases</span></a>
+            <a class="ai-resource-link" href="./pdf/standard-library.pdf"><code>standard-library.pdf</code><span>Built-in modules, APIs &amp; errors</span></a>
+            <a class="ai-resource-link" href="./pdf/tooling-and-ecosystem.pdf"><code>tooling-and-ecosystem.pdf</code><span>pulsarc, formatter, linter, LSP &amp; WASM</span></a>
+            <a class="ai-resource-link" href="./pdf/release-notes-and-migration.pdf"><code>release-notes-and-migration.pdf</code><span>Version history &amp; upgrade playbooks</span></a>
+          </div>
+        </section>
+
         <section id="first-app" class="docs-section" aria-labelledby="first-app-heading">
           <div class="docs-section-bar">
             <h2 id="first-app-heading">First-App Guide</h2>
@@ -141,7 +161,7 @@
           </div>
           <div id="docs-guide-body" class="docs-prose"><!-- gen:docs-first-app:begin -->
 <h2>Build Your First PulsarOS App: Disk Peek</h2>
-<p>This guide walks you from zero to a tested, formatted, linted, and debugged PulsarOS app using <strong>PulsarScript v1.3</strong> (<code>SPEC.md</code> v1.0, Bytecode v4).</p>
+<p>This guide walks you from zero to a tested, formatted, linted, and debugged PulsarOS app using <strong>PulsarScript v1.4</strong> (<code>SPEC.md</code> v1.0, Bytecode v4).</p>
 <p>By the end, you will have <strong>Disk Peek</strong> (<code>com.example.disk-peek</code>): a multi-module app with an RPC handler <code>largestFiles(dir)</code> that lists a directory via <code>fsList</code>, filters out subfolders, sorts files descending by byte size, keeps the top three, and formats a multi-line summary with native <code>\n</code> string escapes.</p>
 <hr />
 <h3>1. Project Layout</h3>
@@ -745,7 +765,7 @@ cd vm &amp;&amp; go run ./cmd/vmrun -inspect ../scripts/main.json</code></pre>
           </div>
           <div id="docs-ai-guide-body" class="docs-prose"><!-- gen:docs-ai-guide:begin -->
 <h2>AI Coding Agent Guide for PulsarScript</h2>
-<p>This guide helps AI coding agents generate valid, idiomatic, sandbox-safe <strong>PulsarScript v1.3</strong> (<code>SPEC v1.0</code>, <strong>Bytecode v4</strong>) applications on the first attempt.</p>
+<p>This guide helps AI coding agents generate valid, idiomatic, sandbox-safe <strong>PulsarScript v1.4</strong> (<code>SPEC v1.0</code>, <strong>Bytecode v4</strong>) applications on the first attempt.</p>
 <ul>
 <li><strong>Machine-readable index</strong>: <code>/llms.txt</code> and <code>/llms-full.txt</code></li>
 <li><strong>Version contract</strong>: <code>/schemas/version-metadata.json</code></li>
@@ -3232,6 +3252,191 @@ print(objSet({}, &quot;with space&quot;, 1));     // {&quot;with space&quot;: 1}
 <!-- gen:docs-spec:end --></div>
         </section>
 
+        <section id="release-notes" class="docs-section" aria-labelledby="release-notes-heading">
+          <div class="docs-section-bar">
+            <h2 id="release-notes-heading">Release Notes &amp; Migration</h2>
+            <span class="badge badge-core">docs/release-notes-and-migration.md</span>
+          </div>
+          <div id="docs-release-notes-body" class="docs-prose"><!-- gen:docs-release-notes:begin -->
+<h2>Release Notes &amp; Migration Guide</h2>
+<p>This document tracks PulsarScript releases, bytecode/host-API compatibility guarantees, breaking changes, deprecations, and upgrade playbooks for script authors and Go VM embedders.</p>
+<hr />
+<h3>1. Versioning &amp; Compatibility Policy</h3>
+<ul>
+<li><strong>Language &amp; Go VM tags:</strong> Go embedders pin <code>github.com/PulsarDynamics/pulsarscript/vm</code> using <strong><code>vm/vX.Y.Z</code></strong> tags.</li>
+<li><strong>WASM tags:</strong> Browser runtime releases use <strong><code>wasm/vX.Y.Z</code></strong> tags produced by <code>.github/workflows/wasm-release.yml</code>.</li>
+<li><strong>Bytecode compatibility (N / N−1):</strong> The Go VM guarantees loading of at least the current bytecode version (<strong>N</strong>) and previous version (<strong>N−1</strong>). Currently, Bytecode v4 VM loads versions <strong>0 through 4</strong> and rejects unknown/future versions with an explicit error.</li>
+<li><strong>Host API deprecations:</strong> Entries in <code>vm/hostapi.json</code> may carry <code>&quot;deprecated&quot;: &quot;&lt;note&gt;&quot;</code>. <code>SemanticAnalyzer</code> and the linter emit compile warnings for at least one minor release before removal.</li>
+</ul>
+<hr />
+<h3>2. Release History</h3>
+<h4>v1.4.1 (<code>vm/v1.4.1</code> / <code>wasm/v1.4.1</code>)</h4>
+<p><strong>Bytecode Disassembler &amp; <code>.puls.decomp</code> Polish (<code>vm/disasm.go</code>):</strong></p>
+<ul>
+<li><strong>Exact function bounds &amp; nested attribution:</strong> Uses the compiler's pre-function skip <code>OpJump</code> to compute <code>EndAddress</code> and resolves the innermost enclosing function in <code>fnIdxAt</code>, eliminating leaked inter-function <code>goto</code>s and separating trailing top-level code (<code>registerHandler(...)</code>, <code>halt;</code>) into a dedicated <code>// @main</code> section.</li>
+<li><strong>Consistent parameter naming:</strong> Unnamed parameter slots (including variadic rest slots) render as <code>arg0</code>, <code>arg1</code>, ... consistently across function headers, comments, and bodies when <code>localNames</code> is absent.</li>
+<li><strong>Cleaner control flow &amp; expressions:</strong> Adds <code>Lxxxx:</code> jump-target labels, suppresses no-op <code>JUMP 0</code> fallthrough <code>goto</code>s, simplifies <code>!!</code> double negations and flips comparisons on <code>JUMP_IF_FALSE</code> (<code>!(a &gt;= b)</code> → <code>a &lt; b</code>), unwraps redundant outer parens, and uses dot notation on <code>INDEX_SET 1</code>.</li>
+<li><strong>Noise reduction:</strong> Suppresses redundant pure <code>POP</code> statements (<code>SET_LOCAL; GET_LOCAL; POP</code>) and marks unreachable compiler-emitted trailing <code>CONST nil; RETURN</code> sequences as <code>// (unreachable implicit return)</code>.</li>
+</ul>
+<p><strong>Version Sync:</strong></p>
+<ul>
+<li>Bumped <code>package.json</code>, <code>compiler/codegen.puls</code>, <code>vm/pulsarc</code> embedded compiler bundle, <code>vm/cmd/vmwasm</code>, <code>editors/vscode/package.json</code>, and rebuilt <code>site/pulsarvm.wasm</code> (<code>.br</code>, <code>.gz</code>), docs site payload, and Typst PDFs to <code>1.4.1</code>.</li>
+</ul>
+<h4>v1.4 (<code>vm/v1.4.0</code> / <code>wasm/v1.4.0</code>)</h4>
+<p><strong>Go VM &amp; WASM (<code>github.com/PulsarDynamics/pulsarscript/vm</code>, <code>pulsarvm.wasm</code>):</strong></p>
+<ul>
+<li><code>HostAPIJSON() string</code> — exposes embedded <code>vm/hostapi.json</code> directly to Go callers.</li>
+<li><strong>Self-hosted <code>pulsarc</code> Go CLI (<code>vm/cmd/pulsarc</code>, <code>vm/pulsarc</code>):</strong> standalone compiler, runner, formatter, linter, manifest validator, LSP, and REPL backed by the embedded compiler bundle.</li>
+<li><strong>Structured disassembly &amp; <code>.puls.decomp</code> (<code>vm/disasm.go</code>):</strong></li>
+</ul>
+<p>- <code>DisassembleStructured(mod Module) Disassembly</code> (constants, sorted functions with <code>EndAddress</code> and <code>RetIPs</code>, annotated instructions, and text listing). - <code>FormatDecomp(meta DecompMeta, d Disassembly) string</code> emitting <code>@format pulsarscript-decomp/1</code>.</p>
+<ul>
+<li><strong>Runtime function hooks (<code>vm/hooks.go</code>):</strong></li>
+</ul>
+<p>- <code>AddHook(FunctionHook)</code>, <code>RemoveHook(id)</code>, <code>ClearHooks()</code>, <code>Hooks()</code>. - Supports <code>HookBefore</code>, <code>HookAfter</code> (with optional <code>ReturnIP</code> targeting), and <code>HookReplace</code> (with re-entrancy-guarded <code>orig(...)</code> callable). - Accepts declarative <code>ReturnValue</code> overrides or compiled <code>HookModule</code> bytecode; executes inside shared step, time, memory, heap, and call-depth budgets with zero hot-path overhead when unhooked. - <code>TopOfStack() (Value, bool)</code> helper for reading handler results.</p>
+<ul>
+<li><strong>Debugger extensions (<code>vm/debugger.go</code>):</strong></li>
+</ul>
+<p>- <code>AddIPBreakpoint</code> / <code>RemoveIPBreakpoint</code> / <code>IPBreakpoints</code>. - <code>AddFunctionBreakpoint(name, onReturn)</code> / <code>RemoveFunctionBreakpoint</code> / <code>FunctionBreakpoints</code>. - Live paused-state mutation: <code>SetLocal(frameIdx, name, val)</code>, <code>SetGlobal(name, val)</code>, <code>SetReturnValue(val)</code> (valid when paused on <code>OpReturn</code>).</p>
+<ul>
+<li><strong>WASM <code>1.4.0</code>:</strong> rebuilt <code>pulsarvm.wasm</code> runtime exposing version <code>1.4.0</code> in lockstep with <code>vm/v1.4.0</code>.</li>
+</ul>
+<p><strong>Docs &amp; PDFs:</strong></p>
+<ul>
+<li>Added the five core documentation manuals (<code>language-reference.md</code>, <code>getting-started.md</code>, <code>standard-library.md</code>, <code>tooling-and-ecosystem.md</code>, <code>release-notes-and-migration.md</code>), <code>docs/README.md</code>, and compiled Typst PDFs under <code>docs/pdf/</code> (including the combined <code>pulsarscript-handbook.pdf</code>).</li>
+</ul>
+<h4>v1.3 (<code>wasm/v1.3.0</code>)</h4>
+<p><strong>Language &amp; Compiler:</strong></p>
+<ul>
+<li>Bytecode <strong>v4</strong>: adds <code>CALL_APPLY</code> (opcode <code>52</code>) and <code>FunctionEntry.variadic</code> for rest parameters (<code>...args</code>).</li>
+<li>Function decorators (<code>@handler</code>, <code>@on</code>, <code>@deprecated</code>, custom decorators) and virtual standard decorator library <code>&quot;pulsar:decorators&quot;</code> (13 exports).</li>
+<li><code>callApply(fn, args)</code> and <code>applyDecorator(decorator, target, ctx)</code> core built-ins.</li>
+<li>VS Code extension updated to <code>1.3.0</code> with decorator completions, snippets, and Quick Fixes.</li>
+</ul>
+<p><strong>Docs &amp; Site:</strong></p>
+<ul>
+<li>Added static pre-rendered docs, <code>llms.txt</code> / <code>llms-full.txt</code>, and security/error/AI guides.</li>
+</ul>
+<h4>v1.2 (<code>vm/v1.2.0</code> / <code>wasm/v1.2.0</code>)</h4>
+<ul>
+<li>Bytecode <strong>v3</strong>: <code>CLOSURE</code>, <code>GET_UPVALUE</code>, <code>SET_UPVALUE</code>, <code>CLOSE_UPVALUE</code>, <code>upvalues</code>, <code>selfSlot</code>, multi-file <code>sources</code>/<code>fileMap</code>.</li>
+<li>First-class closures and function expressions with Lua-style upvalues.</li>
+<li>Build-time <code>import</code> / <code>export</code> module linking (<code>Linker.ts</code>).</li>
+<li>Template literals `<code> </code>hi ${name}<code> </code><code>, string escapes (</code>\n<code>, </code>\t<code>, </code>\r<code>, </code>\\<code>, </code>\&quot;<code>, </code>\u{...}<code>), block comments </code>/* ... */<code>, ternary </code>?:<code>, hex </code>0x...<code> and scientific </code>1e3` literals.</li>
+<li>Conchon–Filliâtre copy-on-write persistent collections preserving D15 value semantics.</li>
+<li>Memory/heap/string/collection caps (<code>MemoryLimitError</code>), <code>RPCVMConfig</code>, <code>ServiceVMConfig</code>.</li>
+<li>Async host call suspension (<code>ErrSuspended</code>, <code>PendingHostCall</code>, <code>ResumeAsync</code>, <code>ContinueWithBudget</code>).</li>
+<li>Source-level <code>Debugger</code>, formatter (<code>fmt.ts</code>), linter (<code>lint.ts</code>), stdio LSP (<code>lsp/server.ts</code>), Go WASM VM (<code>cmd/vmwasm</code>), and Browser Script Studio.</li>
+</ul>
+<h4>v0.4 – v0.5 (<code>vm/v0.4.0</code>, <code>vm/v0.5.0</code>)</h4>
+<ul>
+<li>Bytecode <strong>v2</strong>: <code>INDEX_GET</code>, <code>INDEX_SET</code>, <code>MOD</code>, <code>FUNC</code>, <code>CALL_VALUE</code>, <code>ITER_ITEMS</code>.</li>
+<li>Resolved defects D1–D19 (<code>SPEC.md</code> §12), including:</li>
+</ul>
+<p>- Unified <code>vm/hostapi.json</code> registry (D3, D5). - Default step/time budgets (D10). - Unified <code>script.handlers</code> manifest shape (D12). - Accurate <code>lineMap</code> across all expressions (D18) and clean <code>return</code> unwinding inside <code>try</code> (D19).</p>
+<hr />
+<h3>3. Breaking Changes &amp; Deprecations</h3>
+<div class="docs-table-wrap"><table class="docs-table"><thead><tr>
+<th>Item</th>
+<th>Change / Status</th>
+<th>Introduced</th>
+<th>Replacement / Action</th>
+</tr></thead><tbody>
+<tr>
+<td><code>.poo</code> file extension</td>
+<td>Deprecated (still compiles with warning)</td>
+<td>v0.4</td>
+<td>Rename scripts to <code>.puls</code></td>
+</tr>
+<tr>
+<td><code>.app</code> package extension</td>
+<td>Legacy (still read)</td>
+<td>v0.4</td>
+<td>Package apps as <code>.pulsar</code></td>
+</tr>
+<tr>
+<td><code>manifest.script.exports</code> / <code>services</code></td>
+<td>Deprecated (accepted with warning)</td>
+<td>v0.4 (D12)</td>
+<td>Use <code>script.handlers: [{name, mode}]</code></td>
+</tr>
+<tr>
+<td><code>loadModule()</code></td>
+<td><strong>Removed</strong></td>
+<td>v0.3 (D8)</td>
+<td>Use static <code>import { ... } from &quot;./file.puls&quot;;</code></td>
+</tr>
+<tr>
+<td>Undeclared assignment (<code>x = 1</code>)</td>
+<td><strong>Breaking</strong> (now compile error)</td>
+<td>v0.3 (D3)</td>
+<td>Declare with <code>var x = 1;</code> or <code>const x = 1;</code></td>
+</tr>
+<tr>
+<td>Unknown function names</td>
+<td><strong>Breaking</strong> (now compile error)</td>
+<td>v0.3 (D3)</td>
+<td>Fix typo or add to <code>vm/hostapi.json</code></td>
+</tr>
+<tr>
+<td>Arithmetic on non-numbers</td>
+<td><strong>Breaking</strong> (runtime error)</td>
+<td>v0.2 (D6)</td>
+<td>Convert explicitly with <code>number()</code> / <code>parseInt()</code></td>
+</tr>
+<tr>
+<td><code>arrayPush</code> / <code>objSet</code> mutation</td>
+<td><strong>Breaking</strong> (value semantics)</td>
+<td>v0.2 (D15)</td>
+<td>Assign result (<code>a = arrayPush(a, v)</code>) or use <code>a[len(a)] = v;</code></td>
+</tr>
+<tr>
+<td>Unbounded execution</td>
+<td><strong>Breaking</strong> (default budgets on)</td>
+<td>v0.3 (D10)</td>
+<td>Pass explicit <code>VMConfig</code> / <code>limits</code> if needed</td>
+</tr>
+<tr>
+<td><code>interp</code> <code>strictTypes: false</code></td>
+<td>Non-standard legacy embed option</td>
+<td>v0.2</td>
+<td>Keep default (<code>true</code>) to match the Go VM</td>
+</tr>
+</tbody></table></div>
+<hr />
+<h3>4. Migration Playbooks</h3>
+<h4>4.1 Upgrading Scripts: v0.5 → v1.2 → v1.3</h4>
+<ol>
+<li><strong>Rename legacy extensions:</strong> Rename <code>.poo</code> files to <code>.puls</code> and update <code>AppManifest.json</code> <code>script.source</code> / <code>script.bundle</code> paths.</li>
+<li><strong>Migrate manifest handlers:</strong> Replace <code>script.exports</code> / <code>script.services</code> arrays with:</li>
+</ol>
+<p>``<code>json &quot;script&quot;: { &quot;bundle&quot;: &quot;scripts/main.json&quot;, &quot;source&quot;: &quot;scripts/main.puls&quot;, &quot;handlers&quot;: [ { &quot;name&quot;: &quot;analyze&quot;, &quot;mode&quot;: &quot;rpc&quot; }, { &quot;name&quot;: &quot;watcher&quot;, &quot;mode&quot;: &quot;service&quot; } ] } </code>``</p>
+<ol>
+<li><strong>Adopt <code>@handler</code> / <code>@on</code> (optional):</strong> Replace boilerplate <code>registerHandler</code> / <code>on</code> calls at the bottom of scripts with <code>@handler</code> and <code>@on(&quot;event&quot;)</code>, or import utilities from <code>&quot;pulsar:decorators&quot;</code>.</li>
+<li><strong>Update string workarounds:</strong> Replace helper functions used to emit newlines with native <code>\n</code> escapes or template literals.</li>
+<li><strong>Recompile with debug metadata &amp; run checks:</strong></li>
+</ol>
+<p>``<code>bash bun run fmt -- --write scripts/*.puls bun run lint -- --manifest AppManifest.json scripts/main.puls bun run compile -- -g -s scripts/main.puls scripts/main.json </code>`<code> Bytecode v2/v3 bundles continue to load on the v1.3 VM, but recompiling to Bytecode v4 is required for rest parameters, decorators, and </code>localNames` debugger support.</p>
+<h4>4.2 Upgrading Go VM Embedders: <code>vm/v1.2.0</code> → <code>vm/v1.4.0</code></h4>
+<ol>
+<li><strong>Bump <code>go.mod</code>:</strong></li>
+</ol>
+<p>``<code>bash GOPRIVATE=github.com/PulsarDynamics/* go get github.com/PulsarDynamics/pulsarscript/vm@v1.4.0 </code>`<code> (100% backward compatible with </code>vm/v1.2.0<code> callers — existing </code>NewVM<code>, </code>DispatchHandler<code>, </code>Tick<code>, and </code>Debugger` code compiles unchanged.)</p>
+<ol>
+<li><strong>Adopt structured disassembly (<code>.puls.decomp</code>):</strong></li>
+</ol>
+<p>``<code>go disasm := pulsarscriptvm.DisassembleStructured(mod) decomp := pulsarscriptvm.FormatDecomp(pulsarscriptvm.DecompMeta{ AppID:          appID, Version:        appVersion, BytecodeSHA256: bytecodeHash, Compiler:       mod.Compiler, Exports:        exports, Services:       services, }, disasm) </code>``</p>
+<ol>
+<li><strong>Attach runtime hooks (optional):</strong></li>
+</ol>
+<p>``<code>go err := vm.AddHook(pulsarscriptvm.FunctionHook{ ID:             &quot;h1&quot;, TargetName:     &quot;add&quot;, Point:          pulsarscriptvm.HookAfter, HasReturnValue: true, ReturnValue:    pulsarscriptvm.Number(69), }) </code>``</p>
+<ol>
+<li><strong>Use live debugger mutations (optional):</strong></li>
+</ol>
+<p>``<code>go dbg := pulsarscriptvm.NewDebugger(vm) dbg.AddIPBreakpoint(retIP) snap := dbg.Continue() if snap.Opcode == &quot;RETURN&quot; { _ = dbg.SetReturnValue(pulsarscriptvm.Number(69)) } snap = dbg.Continue() top, _ := vm.TopOfStack() </code>``</p>
+<!-- gen:docs-release-notes:end --></div>
+        </section>
+
         <section id="machine-readable" class="docs-section" aria-labelledby="machine-readable-heading">
           <div class="docs-section-bar">
             <h2 id="machine-readable-heading">Machine-Readable &amp; AI Endpoints</h2>
@@ -3256,6 +3461,11 @@ print(objSet({}, &quot;with space&quot;, 1));     // {&quot;with space&quot;: 1}
             <a class="ai-resource-link" href="./docs/host-api.md"><code>/docs/host-api.md</code><span>Static host API reference</span></a>
             <a class="ai-resource-link" href="./docs/manifest.md"><code>/docs/manifest.md</code><span>Static AppManifest reference</span></a>
             <a class="ai-resource-link" href="./docs/examples.md"><code>/docs/examples.md</code><span>Static verified examples</span></a>
+            <a class="ai-resource-link" href="./docs/getting-started.md"><code>/docs/getting-started.md</code><span>Getting Started manual</span></a>
+            <a class="ai-resource-link" href="./docs/language-reference.md"><code>/docs/language-reference.md</code><span>Language Reference manual</span></a>
+            <a class="ai-resource-link" href="./docs/standard-library.md"><code>/docs/standard-library.md</code><span>Standard Library manual</span></a>
+            <a class="ai-resource-link" href="./docs/tooling-and-ecosystem.md"><code>/docs/tooling-and-ecosystem.md</code><span>Tooling &amp; Ecosystem guide</span></a>
+            <a class="ai-resource-link" href="./docs/release-notes-and-migration.md"><code>/docs/release-notes-and-migration.md</code><span>Release notes &amp; migration guide</span></a>
           </div>
         </section>
       </div>

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <script>try{var s=localStorage.getItem("color-scheme");if(s==="light"||s==="dark")document.querySelector('meta[name="color-scheme"]').content=s;}catch(e){}</script>
-  <title>PulsarScript v1.3 — Sandboxed Bytecode Scripting for PulsarOS</title>
-  <meta name="description" content="PulsarScript v1.3 is a deterministic, capability-gated scripting language and Go bytecode VM built for PulsarOS apps.">
+  <title>PulsarScript v1.4 — Sandboxed Bytecode Scripting for PulsarOS</title>
+  <meta name="description" content="PulsarScript v1.4 is a deterministic, capability-gated scripting language and Go bytecode VM built for PulsarOS apps.">
   <link rel="icon" type="image/png" href="./pulsar-logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -24,7 +24,9 @@
       <a class="site-logo" href="#overview" aria-current="page">
         <img src="./pulsar-logo.png" alt="" width="34" height="34" class="logo-img">
         <span>PulsarScript</span>
-        <span class="version-pill">v1.3.0</span>
+        <span class="version-pill"><!-- gen:index-version-pill:begin -->
+v1.4.1
+<!-- gen:index-version-pill:end --></span>
       </a>
 
       <div class="header-actions">
@@ -208,11 +210,11 @@
 
         <div tabindex="0" role="region" aria-labelledby="compare-caption" class="table-wrapper">
           <table>
-            <caption id="compare-caption">How PulsarScript v1.3 Compares to JavaScript and Lua</caption>
+            <caption id="compare-caption">How PulsarScript v1.4 Compares to JavaScript and Lua</caption>
             <thead>
               <tr>
                 <th scope="col">Dimension</th>
-                <th scope="col">PulsarScript v1.3</th>
+                <th scope="col">PulsarScript v1.4</th>
                 <th scope="col">JavaScript (Node / Web)</th>
                 <th scope="col">Lua</th>
               </tr>
@@ -220,37 +222,37 @@
             <tbody>
               <tr>
                 <th scope="row">Primary Use Case</th>
-                <td data-label="PulsarScript v1.3">Capability-gated PulsarOS app scripts embedded in Go hosts</td>
+                <td data-label="PulsarScript v1.4">Capability-gated PulsarOS app scripts embedded in Go hosts</td>
                 <td data-label="JavaScript (Node / Web)">General-purpose web and server programming</td>
                 <td data-label="Lua">Lightweight C/host extension scripting</td>
               </tr>
               <tr>
                 <th scope="row">Truthiness</th>
-                <td data-label="PulsarScript v1.3">Only <code>nil</code> and <code>false</code> are falsy; <code>0</code> and <code>""</code> are truthy</td>
+                <td data-label="PulsarScript v1.4">Only <code>nil</code> and <code>false</code> are falsy; <code>0</code> and <code>""</code> are truthy</td>
                 <td data-label="JavaScript (Node / Web)"><code>0</code>, <code>""</code>, <code>NaN</code>, <code>null</code>, <code>undefined</code> are falsy</td>
                 <td data-label="Lua">Only <code>nil</code> and <code>false</code> are falsy</td>
               </tr>
               <tr>
                 <th scope="row">Collections &amp; Mutation</th>
-                <td data-label="PulsarScript v1.3">D15 value-snapshot semantics backed by CoW handles</td>
+                <td data-label="PulsarScript v1.4">D15 value-snapshot semantics backed by CoW handles</td>
                 <td data-label="JavaScript (Node / Web)">Mutable shared object/array references</td>
                 <td data-label="Lua">Mutable shared tables with metatables</td>
               </tr>
               <tr>
                 <th scope="row">Sandboxing &amp; Capabilities</th>
-                <td data-label="PulsarScript v1.3">Default-deny; manifest-declared scopes linted at build &amp; checked at runtime</td>
+                <td data-label="PulsarScript v1.4">Default-deny; manifest-declared scopes linted at build &amp; checked at runtime</td>
                 <td data-label="JavaScript (Node / Web)">Ambient runtime APIs unless isolated externally</td>
                 <td data-label="Lua">Manual host environment whitelisting</td>
               </tr>
               <tr>
                 <th scope="row">Resource Budgets</th>
-                <td data-label="PulsarScript v1.3">Built-in uncatchable step, wall-time, string, collection, and heap caps</td>
+                <td data-label="PulsarScript v1.4">Built-in uncatchable step, wall-time, string, collection, and heap caps</td>
                 <td data-label="JavaScript (Node / Web)">External isolate / worker limits required</td>
                 <td data-label="Lua">Custom debug-hook / allocator instrumentation</td>
               </tr>
               <tr>
                 <th scope="row">Embedding Target</th>
-                <td data-label="PulsarScript v1.3">Go VM (<code>vm/</code>) + WebAssembly + TypeScript dev runtime</td>
+                <td data-label="PulsarScript v1.4">Go VM (<code>vm/</code>) + WebAssembly + TypeScript dev runtime</td>
                 <td data-label="JavaScript (Node / Web)">V8 / SpiderMonkey / JavaScriptCore</td>
                 <td data-label="Lua">C runtime (or pure-Go ports)</td>
               </tr>
@@ -856,7 +858,7 @@ type: function -&gt; &lt;fn anonymous&gt;</div>
 
         <div tabindex="0" role="region" aria-labelledby="api-table-caption" class="table-wrapper">
           <table>
-            <caption id="api-table-caption">PulsarScript v1.3 Registry Functions (vm/hostapi.json)</caption>
+            <caption id="api-table-caption">PulsarScript v1.4 Registry Functions (vm/hostapi.json)</caption>
             <thead>
               <tr>
                 <th scope="col">Signature</th>
@@ -1742,9 +1744,9 @@ cd vm &amp;&amp; go test -fuzz=FuzzLoadModuleAndRun -fuzztime=30s</code></pre>
       <div class="container">
         <div class="section-head">
           <span class="eyebrow">Release Completeness · Gate Status</span>
-          <h2>v1.3 Language, VM &amp; Gate G6 Tooling Complete</h2>
+          <h2>v1.4 Language, VM, Hooks &amp; Tooling Complete</h2>
           <p class="lead">
-            All core language, Go VM, standard library (including decorators and <code>"pulsar:decorators"</code>), and hardening deliverables (<code>LANG-01</code>–<code>LANG-18</code>, except deferred interpreter retirement <code>LANG-16</code>) plus Gate G6 tooling in <code>pulsarscript</code> (<code>DX-01</code>–<code>DX-06</code>) and shared manifest contracts (<code>APP-04</code>) are complete.
+            All core language, Go VM (including self-hosted <code>pulsarc</code>, structured disassembly/<code>.puls.decomp</code>, runtime function hooks, and live debugger mutations), standard library, and Gate G6 tooling deliverables (<code>DX-01</code>–<code>DX-06</code>) plus Typst PDF handbooks and shared manifest contracts (<code>APP-04</code>) are complete.
           </p>
         </div>
 
@@ -1759,8 +1761,9 @@ cd vm &amp;&amp; go test -fuzz=FuzzLoadModuleAndRun -fuzztime=30s</code></pre>
           <details class="roadmap-item" open>
             <summary>Gate G6 — Developer Tooling (DX-01 to DX-06 Shipped; DX-07 in pulsaros-api)</summary>
             <div class="accordion-body">
-              <p>Complete developer workflow built on the v1.3 AST, bytecode compiler, Go VM, and shared <code>vm/hostapi.json</code> registry:</p>
+              <p>Complete developer workflow built on the v1.4 AST, bytecode compiler, self-hosted Go <code>pulsarc</code>, Go VM, and shared <code>vm/hostapi.json</code> registry:</p>
               <ul class="dx-list">
+                <li><span class="dx-id">v1.4 · Hooks, Decomp &amp; Self-Hosted pulsarc (Done)</span> — Runtime function hooks (<code>before</code>/<code>after</code>/<code>replace</code>), polished <code>.puls.decomp</code> disassembly, IP/function breakpoints with live mutation, standalone Go <code>pulsarc</code>, and 6 Typst PDF manuals.</li>
                 <li><span class="dx-id">DX-01 · Formatter (Done)</span> — AST formatter (<code>bun run fmt</code>) preserving comments and blank lines idempotently across the conformance suite.</li>
                 <li><span class="dx-id">DX-02 · Linter (Done)</span> — Static lints (<code>bun run lint</code>) for unused bindings, shadowing, unknown host calls, and <code>AppManifest.json</code> capability scopes.</li>
                 <li><span class="dx-id">DX-03 · LSP &amp; VS Code (Done)</span> — Stdio Language Server (<code>bun run lsp</code>) and VS Code extension with completion, hover, signatures, go-to-definition, and manifest schema validation.</li>
@@ -1801,6 +1804,8 @@ cd vm &amp;&amp; go test -fuzz=FuzzLoadModuleAndRun -fuzztime=30s</code></pre>
             </p>
           </div>
           <div class="ai-links-grid">
+            <a class="ai-resource-link" href="./pdf/pulsarscript-handbook.pdf"><code>/pdf/pulsarscript-handbook.pdf</code><span>Complete Typst PDF handbook (5 manuals)</span></a>
+            <a class="ai-resource-link" href="./docs.html#release-notes"><code>/docs#release-notes</code><span>Release notes &amp; v1.4.1 migration guide</span></a>
             <a class="ai-resource-link" href="./llms.txt"><code>/llms.txt</code><span>Structured AI index &amp; entry points</span></a>
             <a class="ai-resource-link" href="./llms-full.txt"><code>/llms-full.txt</code><span>Full single-file documentation bundle</span></a>
             <a class="ai-resource-link" href="./docs/ai-guide.md"><code>/docs/ai-guide.md</code><span>JS-to-PulsarScript coding guide</span></a>
@@ -1821,10 +1826,14 @@ cd vm &amp;&amp; go test -fuzz=FuzzLoadModuleAndRun -fuzztime=30s</code></pre>
       <div class="footer-brand">
         <img src="./pulsar-logo.png" alt="" width="34" height="34" class="logo-img">
         <div>
-          <strong>PulsarScript v1.3.0</strong> · SPEC v1.0 · Bytecode v4 · Go module <code>github.com/PulsarDynamics/pulsarscript/vm</code>
+          <strong><!-- gen:index-footer-version:begin -->
+PulsarScript v1.4.1
+<!-- gen:index-footer-version:end --></strong> · SPEC v1.0 · Bytecode v4 · Go module <code>github.com/PulsarDynamics/pulsarscript/vm</code>
         </div>
       </div>
       <ul class="footer-links">
+        <li><a href="./pdf/pulsarscript-handbook.pdf">PDF Handbook</a></li>
+        <li><a href="./docs.html#release-notes">Release Notes</a></li>
         <li><a href="./docs.html#first-app">First-App Guide</a></li>
         <li><a href="./docs.html#decorators">Decorators Guide</a></li>
         <li><a href="./docs/spec.md">SPEC.md</a></li>

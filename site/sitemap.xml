@@ -12,12 +12,23 @@
   <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/errors.md</loc></url>
   <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/ai-guide.md</loc></url>
   <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/benchmarks.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/getting-started.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/language-reference.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/standard-library.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/tooling-and-ecosystem.md</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/release-notes-and-migration.md</loc></url>
   <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/stdlib.md</loc></url>
   <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/host-api.md</loc></url>
   <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/manifest.md</loc></url>
   <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/examples.md</loc></url>
   <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/examples/file-manager-reference.puls</loc></url>
   <url><loc>https://pulsarscript.pulsarsoftwares.com/docs/examples/file-manager-utils.puls</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/pdf/getting-started.pdf</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/pdf/language-reference.pdf</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/pdf/pulsarscript-handbook.pdf</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/pdf/release-notes-and-migration.pdf</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/pdf/standard-library.pdf</loc></url>
+  <url><loc>https://pulsarscript.pulsarsoftwares.com/pdf/tooling-and-ecosystem.pdf</loc></url>
   <url><loc>https://pulsarscript.pulsarsoftwares.com/schemas/version-metadata.json</loc></url>
   <url><loc>https://pulsarscript.pulsarsoftwares.com/schemas/hostapi.json</loc></url>
   <url><loc>https://pulsarscript.pulsarsoftwares.com/schemas/stdlib.json</loc></url>

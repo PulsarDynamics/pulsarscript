@@ -22,6 +22,20 @@ PulsarScript has three layers:
 - [AppManifest Reference](https://pulsarscript.pulsarsoftwares.com/docs/manifest.md): Bundle manifest fields and example AppManifest.json.
 - [Verified Examples](https://pulsarscript.pulsarsoftwares.com/docs/examples.md): Compiled showcase programs and conformance cases.
 - [Benchmarks & Reproduction](https://pulsarscript.pulsarsoftwares.com/docs/benchmarks.md): Apple M1 Pro measurements and Go benchmark commands.
+- [Getting Started Manual](https://pulsarscript.pulsarsoftwares.com/docs/getting-started.md): Step-by-step onboarding and idioms guide.
+- [Language Reference Manual](https://pulsarscript.pulsarsoftwares.com/docs/language-reference.md): Complete syntax, types, semantics, and edge cases.
+- [Standard Library Manual](https://pulsarscript.pulsarsoftwares.com/docs/standard-library.md): Complete built-in modules, functions, parameters, and errors.
+- [Tooling & Ecosystem Guide](https://pulsarscript.pulsarsoftwares.com/docs/tooling-and-ecosystem.md): pulsarc, formatter, linter, LSP, VS Code, and WASM setup.
+- [Release Notes & Migration Guide](https://pulsarscript.pulsarsoftwares.com/docs/release-notes-and-migration.md): Version history, v1.4.1 changes, and upgrade steps.
+
+## PDF Handbooks
+
+- [Complete Handbook (PDF)](https://pulsarscript.pulsarsoftwares.com/pdf/pulsarscript-handbook.pdf): Combined Typst PDF handbook covering all 5 manuals.
+- [Getting Started (PDF)](https://pulsarscript.pulsarsoftwares.com/pdf/getting-started.pdf)
+- [Language Reference (PDF)](https://pulsarscript.pulsarsoftwares.com/pdf/language-reference.pdf)
+- [Standard Library (PDF)](https://pulsarscript.pulsarsoftwares.com/pdf/standard-library.pdf)
+- [Tooling & Ecosystem (PDF)](https://pulsarscript.pulsarsoftwares.com/pdf/tooling-and-ecosystem.pdf)
+- [Release Notes & Migration (PDF)](https://pulsarscript.pulsarsoftwares.com/pdf/release-notes-and-migration.pdf)
 
 ## Machine-Readable Schemas & Metadata (JSON)
 

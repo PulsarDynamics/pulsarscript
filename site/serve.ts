@@ -15,6 +15,7 @@ export const MIME_TYPES: Record<string, string> = {
   ".xml": "application/xml; charset=utf-8",
   ".puls": "text/plain; charset=utf-8",
   ".wasm": "application/wasm",
+  ".pdf": "application/pdf",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".woff2": "font/woff2",
@@ -38,6 +39,12 @@ export const ROUTE_ALIASES: Record<string, string> = {
   "/docs/decorators": "/docs/decorators-guide.md",
   "/docs/benchmarks": "/docs/benchmarks.md",
   "/docs/quick-reference": "/docs/quick-reference.md",
+  "/docs/getting-started": "/docs/getting-started.md",
+  "/docs/language-reference": "/docs/language-reference.md",
+  "/docs/standard-library": "/docs/standard-library.md",
+  "/docs/tooling-and-ecosystem": "/docs/tooling-and-ecosystem.md",
+  "/docs/release-notes": "/docs/release-notes-and-migration.md",
+  "/handbook.pdf": "/pdf/pulsarscript-handbook.pdf",
 };
 
 export type ResolvedSitePath =
