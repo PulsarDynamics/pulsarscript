@@ -190,7 +190,7 @@ func ServeLSP(comp *Compiler, r io.Reader, w io.Writer) int {
 			}
 			ver := comp.Version()
 			if ver == "" {
-				ver = "1.4.0"
+				ver = "1.4.1"
 			}
 			result = map[string]interface{}{
 				"capabilities": map[string]interface{}{

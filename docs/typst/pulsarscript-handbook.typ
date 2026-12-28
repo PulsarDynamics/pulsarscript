@@ -1494,6 +1494,19 @@ This document tracks PulsarScript releases, bytecode/host-API compatibility guar
 
 == 2. Release History
 
+=== v1.4.1 (#raw("vm/v1.4.1") / #raw("wasm/v1.4.1"))
+
+#strong[Bytecode Disassembler & #raw(".puls.decomp") Polish (#raw("vm/disasm.go")):]
+
+- #strong[Exact function bounds & nested attribution:] Uses the compiler's pre-function skip #raw("OpJump") to compute #raw("EndAddress") and resolves the innermost enclosing function in #raw("fnIdxAt"), eliminating leaked inter-function #raw("goto")s and separating trailing top-level code (#raw("registerHandler(...)"), #raw("halt;")) into a dedicated #raw("// @main") section.
+- #strong[Consistent parameter naming:] Unnamed parameter slots (including variadic rest slots) render as #raw("arg0"), #raw("arg1"), ... consistently across function headers, comments, and bodies when #raw("localNames") is absent.
+- #strong[Cleaner control flow & expressions:] Adds #raw("Lxxxx:") jump-target labels, suppresses no-op #raw("JUMP 0") fallthrough #raw("goto")s, simplifies #raw("!!") double negations and flips comparisons on #raw("JUMP_IF_FALSE") (#raw("!(a >= b)") → #raw("a < b")), unwraps redundant outer parens, and uses dot notation on #raw("INDEX_SET 1").
+- #strong[Noise reduction:] Suppresses redundant pure #raw("POP") statements (#raw("SET_LOCAL; GET_LOCAL; POP")) and marks unreachable compiler-emitted trailing #raw("CONST nil; RETURN") sequences as #raw("// (unreachable implicit return)").
+
+#strong[Version Sync:]
+
+- Bumped #raw("package.json"), #raw("compiler/codegen.puls"), #raw("vm/pulsarc") embedded compiler bundle, #raw("vm/cmd/vmwasm"), #raw("editors/vscode/package.json"), and rebuilt #raw("site/pulsarvm.wasm") (#raw(".br"), #raw(".gz")), docs site payload, and Typst PDFs to #raw("1.4.1").
+
 === v1.4 (#raw("vm/v1.4.0") / #raw("wasm/v1.4.0"))
 
 #strong[Go VM & WASM (#raw("github.com/PulsarDynamics/pulsarscript/vm"), #raw("pulsarvm.wasm")):]

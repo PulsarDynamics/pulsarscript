@@ -1,9 +1,9 @@
-# PulsarScript v1.4.0 — Complete Documentation Bundle
+# PulsarScript v1.4.1 — Complete Documentation Bundle
 
 ```json
 {
   "name": "pulsarscript",
-  "languageVersion": "1.4.0",
+  "languageVersion": "1.4.1",
   "specVersion": "1.0",
   "bytecodeFormat": "pulsarscript-bytecode",
   "bytecodeVersion": 4,

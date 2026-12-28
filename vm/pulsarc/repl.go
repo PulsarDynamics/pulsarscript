@@ -39,7 +39,7 @@ func (s *replSession) printWelcome() {
 	reset := s.color("\x1b[0m")
 	ver := s.comp.Version()
 	if ver == "" {
-		ver = "1.4.0"
+		ver = "1.4.1"
 	}
 	fmt.Fprintf(s.w, "%s%s╔════════════════════════════════════════════╗%s\n", bright, cyan, reset)
 	fmt.Fprintf(s.w, "%s%s║     PulsarScript REPL v%-19s ║%s\n", bright, cyan, ver, reset)

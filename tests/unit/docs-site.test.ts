@@ -187,7 +187,7 @@ describe("Generated docs site and First-App Guide (DX-06)", () => {
       decoratorLibraryExports: { name: string }[];
     };
 
-    expect(payload.meta.version).toBe("1.4.0");
+    expect(payload.meta.version).toBe("1.4.1");
     expect(payload.meta.bytecodeVersion).toBe(4);
     expect(payload.meta.opcodeCount).toBe(53);
     expect(payload.meta.totalFunctions).toBe(100);
@@ -283,7 +283,7 @@ describe("Generated docs site and First-App Guide (DX-06)", () => {
         }
 
         const wasmRaw = await client.runBytecode(bytecodeJson, { mockHost: true, seedMockFS: true });
-        expect(client.version).toBe("1.4.0");
+        expect(client.version).toBe("1.4.1");
         expect(wasmRaw.ok).toBe(true);
         expect(wasmRaw.prints).toEqual(interpPrints);
       }

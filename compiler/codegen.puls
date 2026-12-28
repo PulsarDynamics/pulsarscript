@@ -7,7 +7,7 @@ import { sourceHash } from "./sha256.puls";
 
 export const BYTECODE_FORMAT = "pulsarscript-bytecode";
 export const BYTECODE_VERSION = 4;
-export const COMPILER_VERSION = "1.4.0";
+export const COMPILER_VERSION = "1.4.1";
 
 export const OP = {
   CONST: 0,

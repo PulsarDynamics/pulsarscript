@@ -15,6 +15,17 @@ This document tracks PulsarScript releases, bytecode/host-API compatibility guar
 
 ## 2. Release History
 
+### v1.4.1 (`vm/v1.4.1` / `wasm/v1.4.1`)
+
+**Bytecode Disassembler & `.puls.decomp` Polish (`vm/disasm.go`):**
+- **Exact function bounds & nested attribution:** Uses the compiler's pre-function skip `OpJump` to compute `EndAddress` and resolves the innermost enclosing function in `fnIdxAt`, eliminating leaked inter-function `goto`s and separating trailing top-level code (`registerHandler(...)`, `halt;`) into a dedicated `// @main` section.
+- **Consistent parameter naming:** Unnamed parameter slots (including variadic rest slots) render as `arg0`, `arg1`, ... consistently across function headers, comments, and bodies when `localNames` is absent.
+- **Cleaner control flow & expressions:** Adds `Lxxxx:` jump-target labels, suppresses no-op `JUMP 0` fallthrough `goto`s, simplifies `!!` double negations and flips comparisons on `JUMP_IF_FALSE` (`!(a >= b)` → `a < b`), unwraps redundant outer parens, and uses dot notation on `INDEX_SET 1`.
+- **Noise reduction:** Suppresses redundant pure `POP` statements (`SET_LOCAL; GET_LOCAL; POP`) and marks unreachable compiler-emitted trailing `CONST nil; RETURN` sequences as `// (unreachable implicit return)`.
+
+**Version Sync:**
+- Bumped `package.json`, `compiler/codegen.puls`, `vm/pulsarc` embedded compiler bundle, `vm/cmd/vmwasm`, `editors/vscode/package.json`, and rebuilt `site/pulsarvm.wasm` (`.br`, `.gz`), docs site payload, and Typst PDFs to `1.4.1`.
+
 ### v1.4 (`vm/v1.4.0` / `wasm/v1.4.0`)
 
 **Go VM & WASM (`github.com/PulsarDynamics/pulsarscript/vm`, `pulsarvm.wasm`):**

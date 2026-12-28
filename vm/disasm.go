@@ -84,6 +84,13 @@ func DisassembleStructured(mod Module) Disassembly {
 		if i+1 < len(addrs) {
 			endAddr = addrs[i+1]
 		}
+		// Compiler emits a function-skip OpJump immediately before the function entry.
+		if addr >= 2 && byte(mod.Code[addr-2]) == OpJump {
+			target := addr + mod.Code[addr-1]
+			if target > addr && target <= len(mod.Code) {
+				endAddr = target
+			}
+		}
 		var localNames []string
 		if len(fn.LocalNames) > 0 {
 			localNames = append([]string(nil), fn.LocalNames...)
@@ -100,14 +107,9 @@ func DisassembleStructured(mod Module) Disassembly {
 		}
 	}
 
-	// Map instruction address to containing function index for local-name comments and retIPs.
+	// Map instruction address to innermost containing function index for local-name comments and retIPs.
 	fnIdxAt := func(ip int) int {
-		for i := range funcs {
-			if ip >= funcs[i].Address && ip < funcs[i].EndAddress {
-				return i
-			}
-		}
-		return -1
+		return innermostFuncIdx(funcs, ip)
 	}
 
 	constStr := func(idx int) (string, bool) {
@@ -123,8 +125,8 @@ func DisassembleStructured(mod Module) Disassembly {
 		return mod.Constants[idx].String(), true
 	}
 	localNameFor := func(fnIdx, slot int) string {
-		if fnIdx >= 0 && slot >= 0 && slot < len(funcs[fnIdx].LocalNames) && funcs[fnIdx].LocalNames[slot] != "" {
-			return funcs[fnIdx].LocalNames[slot]
+		if fnIdx >= 0 {
+			return formatLocalName(&funcs[fnIdx], slot)
 		}
 		return fmt.Sprintf("local_%d", slot)
 	}
@@ -313,8 +315,25 @@ func FormatDecomp(meta DecompMeta, d Disassembly) string {
 	}
 
 	fnNamesByAddr := make(map[int]string, len(d.Functions))
-	for _, fn := range d.Functions {
+	fnBySkipIP := make(map[int]int, len(d.Functions))
+	for i, fn := range d.Functions {
 		fnNamesByAddr[fn.Address] = fn.Name
+		if fn.Address >= 2 {
+			fnBySkipIP[fn.Address-2] = i
+		}
+	}
+
+	skipJumpAt := make(map[int]bool, len(d.Functions))
+	for _, inst := range d.Instructions {
+		if inst.Opcode != "JUMP" || len(inst.Operands) != 1 {
+			continue
+		}
+		if fi, ok := fnBySkipIP[inst.IP]; ok {
+			fn := d.Functions[fi]
+			if inst.IP+2+inst.Operands[0] == fn.EndAddress {
+				skipJumpAt[inst.IP] = true
+			}
+		}
 	}
 
 	firstFnAddr := -1
@@ -322,22 +341,29 @@ func FormatDecomp(meta DecompMeta, d Disassembly) string {
 		firstFnAddr = d.Functions[0].Address
 	}
 
-	// Render top-level init block before the first function, if any.
+	// Render top-level init and trailing main instructions separately from function bodies.
 	var initInsts []DisasmInstruction
+	var mainInsts []DisasmInstruction
 	for _, inst := range d.Instructions {
+		if skipJumpAt[inst.IP] {
+			continue
+		}
+		if innermostFuncIdx(d.Functions, inst.IP) != -1 {
+			continue
+		}
 		if firstFnAddr < 0 || inst.IP < firstFnAddr {
 			initInsts = append(initInsts, inst)
 		} else {
-			break
+			mainInsts = append(mainInsts, inst)
 		}
 	}
 	if len(initInsts) > 0 {
 		b.WriteString("// @init\n")
-		writeDecompBody(&b, initInsts, d.Constants, fnNamesByAddr, nil, "")
+		writeDecompBody(&b, initInsts, d.Constants, fnNamesByAddr, nil, false, "")
 		b.WriteByte('\n')
 	}
 
-	for _, fn := range d.Functions {
+	for fi, fn := range d.Functions {
 		name := fn.Name
 		if name == "" {
 			name = fmt.Sprintf("fn_%d", fn.Address)
@@ -365,43 +391,234 @@ func FormatDecomp(meta DecompMeta, d Disassembly) string {
 		}
 		params := make([]string, 0, paramCount)
 		for i := 0; i < fn.Arity; i++ {
-			p := fmt.Sprintf("arg%d", i)
-			if i < len(fn.LocalNames) && fn.LocalNames[i] != "" {
-				p = fn.LocalNames[i]
-			}
-			params = append(params, p)
+			params = append(params, formatLocalName(&fn, i))
 		}
 		if fn.Variadic {
-			p := fmt.Sprintf("...arg%d", fn.Arity)
-			if fn.Arity < len(fn.LocalNames) && fn.LocalNames[fn.Arity] != "" {
-				p = "..." + fn.LocalNames[fn.Arity]
-			}
-			params = append(params, p)
+			params = append(params, "..."+formatLocalName(&fn, fn.Arity))
 		}
 		fmt.Fprintf(&b, "fn %s(%s) {\n", name, strings.Join(params, ", "))
 
 		var fnInsts []DisasmInstruction
 		for _, inst := range d.Instructions {
-			if inst.IP >= fn.Address && inst.IP < fn.EndAddress {
+			if skipJumpAt[inst.IP] {
+				continue
+			}
+			if innermostFuncIdx(d.Functions, inst.IP) == fi {
 				fnInsts = append(fnInsts, inst)
 			}
 		}
-		writeDecompBody(&b, fnInsts, d.Constants, fnNamesByAddr, fn.LocalNames, "  ")
+		writeDecompBody(&b, fnInsts, d.Constants, fnNamesByAddr, &fn, true, "  ")
 		b.WriteString("}\n\n")
+	}
+
+	if len(mainInsts) > 0 {
+		b.WriteString("// @main\n")
+		writeDecompBody(&b, mainInsts, d.Constants, fnNamesByAddr, nil, false, "")
+		b.WriteByte('\n')
 	}
 
 	return strings.TrimRight(b.String(), "\n") + "\n"
 }
 
-func writeDecompBody(b *strings.Builder, insts []DisasmInstruction, consts []DisasmConstant, fnNames map[int]string, localNames []string, indent string) {
-	var stack []string
-	pop := func() string {
+func innermostFuncIdx(funcs []DisasmFunction, ip int) int {
+	best := -1
+	bestSpan := 0
+	for i := range funcs {
+		if ip >= funcs[i].Address && ip < funcs[i].EndAddress {
+			span := funcs[i].EndAddress - funcs[i].Address
+			if best == -1 || span < bestSpan {
+				best = i
+				bestSpan = span
+			}
+		}
+	}
+	return best
+}
+
+func formatLocalName(fn *DisasmFunction, slot int) string {
+	if fn != nil && slot >= 0 && slot < len(fn.LocalNames) && fn.LocalNames[slot] != "" {
+		return fn.LocalNames[slot]
+	}
+	if fn != nil && slot >= 0 && (slot < fn.Arity || (fn.Variadic && slot == fn.Arity)) {
+		return fmt.Sprintf("arg%d", slot)
+	}
+	return fmt.Sprintf("local_%d", slot)
+}
+
+type decompStackItem struct {
+	expr string
+	pure bool
+}
+
+func stripOuterParens(expr string) string {
+	expr = strings.TrimSpace(expr)
+	for len(expr) >= 2 && expr[0] == '(' && expr[len(expr)-1] == ')' {
+		depth := 0
+		wrapsAll := true
+		inStr := false
+		escaped := false
+		for i := 0; i < len(expr); i++ {
+			ch := expr[i]
+			if inStr {
+				if escaped {
+					escaped = false
+				} else if ch == '\\' {
+					escaped = true
+				} else if ch == '"' {
+					inStr = false
+				}
+				continue
+			}
+			if ch == '"' {
+				inStr = true
+				continue
+			}
+			if ch == '(' {
+				depth++
+			} else if ch == ')' {
+				depth--
+				if depth == 0 && i < len(expr)-1 {
+					wrapsAll = false
+					break
+				}
+			}
+		}
+		if !wrapsAll || depth != 0 {
+			break
+		}
+		expr = strings.TrimSpace(expr[1 : len(expr)-1])
+	}
+	return expr
+}
+
+func simplifyDoubleNegation(expr string) string {
+	for {
+		s := stripOuterParens(expr)
+		if !strings.HasPrefix(s, "!") {
+			return s
+		}
+		inner := stripOuterParens(s[1:])
+		if !strings.HasPrefix(inner, "!") {
+			return s
+		}
+		expr = stripOuterParens(inner[1:])
+	}
+}
+
+func findTopLevelOp(expr string, ops []string) (int, string) {
+	depth := 0
+	inStr := false
+	escaped := false
+	for i := 0; i < len(expr); i++ {
+		ch := expr[i]
+		if inStr {
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inStr = true
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		}
+		if depth != 0 {
+			continue
+		}
+		for _, op := range ops {
+			if strings.HasPrefix(expr[i:], op) {
+				// Avoid matching single '<' or '>' as part of '<=' or '>='.
+				if (op == "<" || op == ">") && i+1 < len(expr) && expr[i+1] == '=' {
+					continue
+				}
+				return i, op
+			}
+		}
+	}
+	return -1, ""
+}
+
+func negateCondition(expr string) string {
+	s := simplifyDoubleNegation(expr)
+	if strings.HasPrefix(s, "!") {
+		inner := stripOuterParens(s[1:])
+		if idx, _ := findTopLevelOp(inner, []string{" && ", " || "}); idx < 0 {
+			return simplifyDoubleNegation(inner)
+		}
+		return simplifyDoubleNegation(inner)
+	}
+	if idx, _ := findTopLevelOp(s, []string{" && ", " || "}); idx < 0 {
+		cmpOps := []string{" == ", " != ", " <= ", " >= ", " < ", " > "}
+		if opIdx, op := findTopLevelOp(s, cmpOps); opIdx >= 0 {
+			flip := map[string]string{
+				" == ": " != ",
+				" != ": " == ",
+				" < ":  " >= ",
+				" <= ": " > ",
+				" > ":  " <= ",
+				" >= ": " < ",
+			}[op]
+			lhs := stripOuterParens(s[:opIdx])
+			rhs := stripOuterParens(s[opIdx+len(op):])
+			return lhs + flip + rhs
+		}
+	}
+	if strings.Contains(s, " ") {
+		return "!(" + s + ")"
+	}
+	return "!" + s
+}
+
+func writeDecompBody(b *strings.Builder, insts []DisasmInstruction, consts []DisasmConstant, fnNames map[int]string, fn *DisasmFunction, isFunc bool, indent string) {
+	// Collect non-fallthrough jump targets inside this block for Lxxxx: labels.
+	labels := make(map[int]bool)
+	for i, inst := range insts {
+		if len(inst.Operands) != 1 {
+			continue
+		}
+		switch inst.Opcode {
+		case "JUMP", "JUMP_IF_FALSE", "TRY_PUSH":
+			target := inst.IP + 2 + inst.Operands[0]
+			if i+1 < len(insts) && insts[i+1].IP == target && inst.Opcode == "JUMP" {
+				continue
+			}
+			labels[target] = true
+		}
+	}
+
+	// Detect unreachable compiler-emitted trailing `CONST nil; RETURN` at the end of a function.
+	deadTailStart := -1
+	if isFunc && len(insts) >= 3 {
+		last := insts[len(insts)-1]
+		prev := insts[len(insts)-2]
+		before := insts[len(insts)-3]
+		isNilConst := prev.Opcode == "CONST" && len(prev.Operands) == 1 &&
+			prev.Operands[0] >= 0 && prev.Operands[0] < len(consts) && consts[prev.Operands[0]].Type == "nil"
+		if isNilConst && last.Opcode == "RETURN" &&
+			(before.Opcode == "RETURN" || before.Opcode == "JUMP") &&
+			!labels[prev.IP] && !labels[last.IP] {
+			deadTailStart = len(insts) - 2
+		}
+	}
+
+	var stack []decompStackItem
+	popItem := func() decompStackItem {
 		if len(stack) == 0 {
-			return "<pop>"
+			return decompStackItem{expr: "<pop>", pure: false}
 		}
 		v := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		return v
+	}
+	pop := func() string {
+		return popItem().expr
 	}
 	popN := func(n int) []string {
 		if n <= 0 {
@@ -430,10 +647,7 @@ func writeDecompBody(b *strings.Builder, insts []DisasmInstruction, consts []Dis
 		return consts[idx].Value
 	}
 	localName := func(slot int) string {
-		if slot >= 0 && slot < len(localNames) && localNames[slot] != "" {
-			return localNames[slot]
-		}
-		return fmt.Sprintf("local_%d", slot)
+		return formatLocalName(fn, slot)
 	}
 	fnName := func(addr int) string {
 		if n, ok := fnNames[addr]; ok && n != "" {
@@ -443,12 +657,19 @@ func writeDecompBody(b *strings.Builder, insts []DisasmInstruction, consts []Dis
 	}
 
 	binOp := func(sym string) {
-		rhs := pop()
-		lhs := pop()
-		stack = append(stack, fmt.Sprintf("(%s %s %s)", lhs, sym, rhs))
+		rhs := popItem()
+		lhs := popItem()
+		stack = append(stack, decompStackItem{
+			expr: fmt.Sprintf("(%s %s %s)", lhs.expr, sym, rhs.expr),
+			pure: lhs.pure && rhs.pure,
+		})
 	}
 
-	for _, inst := range insts {
+	for i, inst := range insts {
+		if labels[inst.IP] {
+			fmt.Fprintf(b, "%sL%04d:\n", indent, inst.IP)
+		}
+
 		var opParts []string
 		opParts = append(opParts, inst.Opcode)
 		for _, ov := range inst.Operands {
@@ -463,10 +684,17 @@ func writeDecompBody(b *strings.Builder, insts []DisasmInstruction, consts []Dis
 		}
 		fmt.Fprintf(b, "%s// %s\n", indent, ann)
 
+		if deadTailStart >= 0 && i >= deadTailStart {
+			if i == len(insts)-1 {
+				fmt.Fprintf(b, "%s// (unreachable implicit return)\n", indent)
+			}
+			continue
+		}
+
 		switch inst.Opcode {
 		case "CONST":
 			if len(inst.Operands) == 1 {
-				stack = append(stack, constRepr(inst.Operands[0]))
+				stack = append(stack, decompStackItem{expr: constRepr(inst.Operands[0]), pure: true})
 			}
 		case "ADD":
 			binOp("+")
@@ -495,129 +723,141 @@ func writeDecompBody(b *strings.Builder, insts []DisasmInstruction, consts []Dis
 		case "OR":
 			binOp("||")
 		case "NEG":
-			v := pop()
-			stack = append(stack, "(-"+v+")")
+			v := popItem()
+			stack = append(stack, decompStackItem{expr: "(-" + v.expr + ")", pure: v.pure})
 		case "NOT":
-			v := pop()
-			stack = append(stack, "(!"+v+")")
+			v := popItem()
+			stack = append(stack, decompStackItem{expr: "(!" + v.expr + ")", pure: v.pure})
 		case "GET_LOCAL":
 			if len(inst.Operands) == 1 {
-				stack = append(stack, localName(inst.Operands[0]))
+				stack = append(stack, decompStackItem{expr: localName(inst.Operands[0]), pure: true})
 			}
 		case "SET_LOCAL":
 			if len(inst.Operands) == 1 {
 				name := localName(inst.Operands[0])
-				val := pop()
+				val := stripOuterParens(pop())
 				fmt.Fprintf(b, "%s%s = %s;\n", indent, name, val)
-				stack = append(stack, name)
+				stack = append(stack, decompStackItem{expr: name, pure: true})
 			}
 		case "GET_GLOBAL":
 			if len(inst.Operands) == 1 {
-				stack = append(stack, constRaw(inst.Operands[0]))
+				stack = append(stack, decompStackItem{expr: constRaw(inst.Operands[0]), pure: true})
 			}
 		case "DEFINE_GLOBAL":
 			if len(inst.Operands) == 1 {
-				fmt.Fprintf(b, "%slet %s = %s;\n", indent, constRaw(inst.Operands[0]), pop())
+				fmt.Fprintf(b, "%slet %s = %s;\n", indent, constRaw(inst.Operands[0]), stripOuterParens(pop()))
 			}
 		case "SET_GLOBAL":
 			if len(inst.Operands) == 1 {
-				fmt.Fprintf(b, "%s%s = %s;\n", indent, constRaw(inst.Operands[0]), pop())
+				fmt.Fprintf(b, "%s%s = %s;\n", indent, constRaw(inst.Operands[0]), stripOuterParens(pop()))
 			}
 		case "GET_UPVALUE":
 			if len(inst.Operands) == 1 {
-				stack = append(stack, fmt.Sprintf("upvalue_%d", inst.Operands[0]))
+				stack = append(stack, decompStackItem{expr: fmt.Sprintf("upvalue_%d", inst.Operands[0]), pure: true})
 			}
 		case "SET_UPVALUE":
 			if len(inst.Operands) == 1 {
-				val := pop()
+				val := stripOuterParens(pop())
 				name := fmt.Sprintf("upvalue_%d", inst.Operands[0])
 				fmt.Fprintf(b, "%s%s = %s;\n", indent, name, val)
-				stack = append(stack, name)
+				stack = append(stack, decompStackItem{expr: name, pure: true})
 			}
 		case "FUNC", "CLOSURE":
 			if len(inst.Operands) == 1 {
-				stack = append(stack, fnName(inst.Operands[0]))
+				stack = append(stack, decompStackItem{expr: fnName(inst.Operands[0]), pure: true})
 			}
 		case "CALL":
 			if len(inst.Operands) == 2 {
 				args := popN(inst.Operands[1])
-				stack = append(stack, fmt.Sprintf("%s(%s)", fnName(inst.Operands[0]), strings.Join(args, ", ")))
+				stack = append(stack, decompStackItem{expr: fmt.Sprintf("%s(%s)", fnName(inst.Operands[0]), strings.Join(args, ", ")), pure: false})
 			}
 		case "CALL_VALUE":
 			if len(inst.Operands) == 1 {
 				args := popN(inst.Operands[0])
 				callee := pop()
-				stack = append(stack, fmt.Sprintf("%s(%s)", callee, strings.Join(args, ", ")))
+				stack = append(stack, decompStackItem{expr: fmt.Sprintf("%s(%s)", callee, strings.Join(args, ", ")), pure: false})
 			}
 		case "CALL_APPLY":
 			argsArr := pop()
 			callee := pop()
-			stack = append(stack, fmt.Sprintf("callApply(%s, %s)", callee, argsArr))
+			stack = append(stack, decompStackItem{expr: fmt.Sprintf("callApply(%s, %s)", callee, argsArr), pure: false})
 		case "HOST_CALL":
 			if len(inst.Operands) == 2 {
 				args := popN(inst.Operands[1])
-				stack = append(stack, fmt.Sprintf("%s(%s)", constRaw(inst.Operands[0]), strings.Join(args, ", ")))
+				stack = append(stack, decompStackItem{expr: fmt.Sprintf("%s(%s)", constRaw(inst.Operands[0]), strings.Join(args, ", ")), pure: false})
 			}
 		case "NEW_ARRAY":
 			if len(inst.Operands) == 1 {
 				elems := popN(inst.Operands[0])
-				stack = append(stack, "["+strings.Join(elems, ", ")+"]")
+				stack = append(stack, decompStackItem{expr: "[" + strings.Join(elems, ", ") + "]", pure: true})
 			}
 		case "NEW_OBJECT":
 			if len(inst.Operands) == 1 {
 				pairs := popN(inst.Operands[0] * 2)
 				items := make([]string, 0, inst.Operands[0])
-				for i := 0; i+1 < len(pairs); i += 2 {
-					items = append(items, pairs[i]+": "+pairs[i+1])
+				for j := 0; j+1 < len(pairs); j += 2 {
+					items = append(items, pairs[j]+": "+pairs[j+1])
 				}
-				stack = append(stack, "{"+strings.Join(items, ", ")+"}")
+				stack = append(stack, decompStackItem{expr: "{" + strings.Join(items, ", ") + "}", pure: true})
 			}
 		case "INDEX_GET", "OBJ_GET", "ARRAY_GET":
-			key := pop()
-			obj := pop()
+			key := popItem()
+			obj := popItem()
 			if inst.Opcode == "INDEX_GET" && len(inst.Operands) == 1 && inst.Operands[0] == 1 {
-				stack = append(stack, fmt.Sprintf("%s.%s", obj, strings.Trim(key, `"`)))
+				stack = append(stack, decompStackItem{expr: fmt.Sprintf("%s.%s", obj.expr, strings.Trim(key.expr, `"`)), pure: obj.pure && key.pure})
 			} else {
-				stack = append(stack, fmt.Sprintf("%s[%s]", obj, key))
+				stack = append(stack, decompStackItem{expr: fmt.Sprintf("%s[%s]", obj.expr, key.expr), pure: obj.pure && key.pure})
 			}
 		case "INDEX_SET", "OBJ_SET", "ARRAY_SET":
-			val := pop()
+			val := stripOuterParens(pop())
 			key := pop()
 			obj := pop()
-			stack = append(stack, fmt.Sprintf("%s[%s] = %s", obj, key, val))
+			if inst.Opcode == "INDEX_SET" && len(inst.Operands) == 1 && inst.Operands[0] == 1 {
+				stack = append(stack, decompStackItem{expr: fmt.Sprintf("%s.%s = %s", obj, strings.Trim(key, `"`), val), pure: false})
+			} else {
+				stack = append(stack, decompStackItem{expr: fmt.Sprintf("%s[%s] = %s", obj, key, val), pure: false})
+			}
 		case "POP":
 			if len(stack) > 0 {
-				fmt.Fprintf(b, "%s%s;\n", indent, pop())
+				item := popItem()
+				if !item.pure {
+					fmt.Fprintf(b, "%s%s;\n", indent, stripOuterParens(item.expr))
+				}
 			}
 		case "PRINT":
-			fmt.Fprintf(b, "%sprint(%s);\n", indent, pop())
+			fmt.Fprintf(b, "%sprint(%s);\n", indent, stripOuterParens(pop()))
 		case "EMIT_EVENT":
-			stack = append(stack, fmt.Sprintf("emitEvent(%s)", pop()))
+			stack = append(stack, decompStackItem{expr: fmt.Sprintf("emitEvent(%s)", stripOuterParens(pop())), pure: false})
 		case "POLL_EVENT":
-			stack = append(stack, "pollEvent()")
+			stack = append(stack, decompStackItem{expr: "pollEvent()", pure: false})
 		case "ITER_ITEMS":
-			stack = append(stack, fmt.Sprintf("iter(%s)", pop()))
+			stack = append(stack, decompStackItem{expr: fmt.Sprintf("iter(%s)", stripOuterParens(pop())), pure: false})
 		case "SLEEP":
-			fmt.Fprintf(b, "%ssleep(%s);\n", indent, pop())
+			fmt.Fprintf(b, "%ssleep(%s);\n", indent, stripOuterParens(pop()))
 		case "YIELD":
 			fmt.Fprintf(b, "%syield;\n", indent)
 		case "JUMP":
 			if len(inst.Operands) == 1 {
-				fmt.Fprintf(b, "%sgoto %04d;\n", indent, inst.IP+2+inst.Operands[0])
+				target := inst.IP + 2 + inst.Operands[0]
+				if i+1 < len(insts) && insts[i+1].IP == target {
+					continue
+				}
+				fmt.Fprintf(b, "%sgoto L%04d;\n", indent, target)
 			}
 		case "JUMP_IF_FALSE":
 			if len(inst.Operands) == 1 {
-				fmt.Fprintf(b, "%sif (!%s) goto %04d;\n", indent, pop(), inst.IP+2+inst.Operands[0])
+				cond := negateCondition(pop())
+				fmt.Fprintf(b, "%sif (%s) goto L%04d;\n", indent, cond, inst.IP+2+inst.Operands[0])
 			}
 		case "TRY_PUSH":
 			if len(inst.Operands) == 1 {
-				fmt.Fprintf(b, "%stry -> catch %04d {\n", indent, inst.IP+2+inst.Operands[0])
+				fmt.Fprintf(b, "%stry -> catch L%04d {\n", indent, inst.IP+2+inst.Operands[0])
 			}
 		case "TRY_POP":
 			fmt.Fprintf(b, "%s} // end try\n", indent)
 		case "RETURN":
 			if len(stack) > 0 {
-				fmt.Fprintf(b, "%sreturn %s;\n", indent, pop())
+				fmt.Fprintf(b, "%sreturn %s;\n", indent, stripOuterParens(pop()))
 			} else {
 				fmt.Fprintf(b, "%sreturn nil;\n", indent)
 			}

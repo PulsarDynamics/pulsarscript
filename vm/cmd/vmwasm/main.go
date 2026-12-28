@@ -947,7 +947,7 @@ func debugDisposeJS(_ js.Value, args []js.Value) any {
 
 func main() {
 	api := map[string]any{
-		"version":              "1.4.0",
+		"version":              "1.4.1",
 		"verifyModule":         js.FuncOf(verifyModuleJS),
 		"disassemble":          js.FuncOf(disassembleJS),
 		"runAsync":             js.FuncOf(runAsyncJS),

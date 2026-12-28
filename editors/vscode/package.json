@@ -2,7 +2,7 @@
   "name": "pulsarscript",
   "displayName": "PulsarScript",
   "description": "Language Server (100 typed APIs, decorators, Quick Fixes, formatting, cross-file definitions) and AppManifest.json validation for PulsarScript v1.3.",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "publisher": "PulsarDynamics",
   "license": "MIT",
   "icon": "icon.png",
